@@ -1,29 +1,52 @@
 import { type FormEvent, useState } from "react";
 import {
+  Activity,
   AlertCircle,
   ArrowRight,
+  ChevronDown,
+  ChevronRight,
   FileDiff,
   FlaskConical,
   GitPullRequest,
   Loader2,
+  SlidersHorizontal,
 } from "lucide-react";
 
 import { SAMPLE_DIFF_TEXT, SAMPLE_DIFF_TITLE } from "../data/sampleDiff";
+import type { ReviewJobEvent } from "../types/review";
 
 type InputMode = "github" | "diff";
 
 interface InputPanelProps {
   submitting: boolean;
   error: string | null;
+  jobProgress?: ReviewJobEvent | null;
   onClearError: () => void;
-  onSubmitGithub: (prUrl: string) => Promise<void>;
-  onSubmitDiff: (title: string | null, diffText: string) => Promise<void>;
+  onSubmitGithub: (prUrl: string, useBackgroundJob: boolean) => Promise<void>;
+  onSubmitDiff: (
+    title: string | null,
+    diffText: string,
+    policyYaml: string | null,
+    useBackgroundJob: boolean
+  ) => Promise<void>;
   compact?: boolean;
 }
+
+const STAGE_LABELS: Record<string, string> = {
+  queued: "Queued in worker pipeline",
+  fetching_pr: "Fetching PR metadata, diff & .pulllint.yml",
+  validating_diff: "Validating diff payload",
+  parsing_diff: "Parsing hunks and line numbers",
+  running_rules: "Running AST, secrets, security & dependency rules",
+  persisting: "Persisting review and fingerprints",
+  completed: "Analysis complete",
+  failed: "Analysis failed",
+};
 
 export function InputPanel({
   submitting,
   error,
+  jobProgress,
   onClearError,
   onSubmitGithub,
   onSubmitDiff,
@@ -33,6 +56,9 @@ export function InputPanel({
   const [prUrl, setPrUrl] = useState("");
   const [title, setTitle] = useState("");
   const [diffText, setDiffText] = useState("");
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [policyYaml, setPolicyYaml] = useState("");
+  const [useBackgroundJob, setUseBackgroundJob] = useState(true);
 
   const handleModeChange = (next: InputMode) => {
     setMode(next);
@@ -50,9 +76,14 @@ export function InputPanel({
     e.preventDefault();
     if (submitting) return;
     if (mode === "github") {
-      await onSubmitGithub(prUrl.trim());
+      await onSubmitGithub(prUrl.trim(), useBackgroundJob);
     } else {
-      await onSubmitDiff(title.trim() || null, diffText);
+      await onSubmitDiff(
+        title.trim() || null,
+        diffText,
+        policyYaml.trim() || null,
+        useBackgroundJob
+      );
     }
   };
 
@@ -60,6 +91,8 @@ export function InputPanel({
   const byteSize = diffText ? new Blob([diffText]).size : 0;
   const canSubmit =
     !submitting && (mode === "github" ? prUrl.trim().length > 0 : diffText.trim().length > 0);
+  const stageLabel = jobProgress?.stage ? STAGE_LABELS[jobProgress.stage] ?? jobProgress.stage : "";
+  const pct = Math.max(0, Math.min(100, jobProgress?.progress ?? 0));
 
   return (
     <div className="rounded-xl border border-line bg-surface shadow-panel">
@@ -135,11 +168,11 @@ export function InputPanel({
               />
             </div>
             <p className="text-[11px] text-ink-faint">
-              Pulls PR metadata and unified diff via the GitHub REST API. Configure{" "}
+              Automatically caches responses with ETag revalidation and loads{" "}
               <code className="rounded bg-surface-elevated px-1 py-0.5 font-mono text-[10px] text-ink-muted">
-                GITHUB_TOKEN
+                .pulllint.yml
               </code>{" "}
-              on the backend for private repos or higher rate limits.
+              from the PR base branch when present.
             </p>
           </div>
         ) : (
@@ -184,12 +217,77 @@ export function InputPanel({
                   setDiffText(e.target.value);
                   if (error) onClearError();
                 }}
-                rows={compact ? 10 : 12}
+                rows={compact ? 9 : 11}
                 placeholder={`diff --git a/app/service.py b/app/service.py\n--- a/app/service.py\n+++ b/app/service.py\n@@ -1,2 +1,3 @@\n def run():\n+    return True`}
                 spellCheck={false}
                 required
                 className="w-full resize-y rounded-lg border border-line-strong bg-canvas p-3 font-mono text-xs leading-relaxed text-ink placeholder:text-ink-faint/80 transition-colors focus:border-emerald-500/60"
               />
+            </div>
+
+            {/* Optional .pulllint.yml policy editor */}
+            <div className="rounded-lg border border-line bg-canvas/60">
+              <button
+                type="button"
+                onClick={() => setPolicyOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-ink-muted hover:text-ink"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {policyOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5 text-ink-faint" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 text-ink-faint" />
+                  )}
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-400" />
+                  Optional{" "}
+                  <code className="font-mono text-[11px] text-ink">.pulllint.yml</code> Policy
+                </span>
+                {policyYaml.trim() && (
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                    Active
+                  </span>
+                )}
+              </button>
+              {policyOpen && (
+                <div className="border-t border-line p-3">
+                  <textarea
+                    value={policyYaml}
+                    onChange={(e) => {
+                      setPolicyYaml(e.target.value);
+                      if (error) onClearError();
+                    }}
+                    rows={5}
+                    placeholder={`ignore_paths:\n  - "tests/**"\nseverity_overrides:\n  HYG001: info\nfail_on_risk_score: 60`}
+                    spellCheck={false}
+                    aria-label="Optional PullLint YAML policy"
+                    className="w-full resize-y rounded-md border border-line-strong bg-surface p-2.5 font-mono text-[11px] leading-relaxed text-ink placeholder:text-ink-faint/75 focus:border-emerald-500/60"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Live SSE Job Progress Banner */}
+        {submitting && jobProgress && (
+          <div className="animate-fade-in space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] px-3.5 py-3">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-2 font-medium text-emerald-200">
+                <Activity className="h-3.5 w-3.5 animate-pulse text-emerald-400" />
+                {stageLabel || jobProgress.status}
+              </span>
+              <span className="tabular-nums font-mono text-[11px] font-semibold text-emerald-300">
+                {pct}%
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
+              <div
+                className="h-full rounded-full bg-emerald-400 transition-all duration-300 ease-out"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <div className="font-mono text-[10px] text-ink-faint">
+              job {jobProgress.id.slice(0, 8)} · status: {jobProgress.status}
             </div>
           </div>
         )}
@@ -205,10 +303,15 @@ export function InputPanel({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <span className="text-[11px] text-ink-faint">
-            Rules execute strictly on <span className="font-mono text-emerald-400">+added</span>{" "}
-            lines.
-          </span>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-ink-muted select-none">
+            <input
+              type="checkbox"
+              checked={useBackgroundJob}
+              onChange={(e) => setUseBackgroundJob(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-line-strong bg-canvas accent-emerald-500"
+            />
+            <span>Background job (live SSE)</span>
+          </label>
 
           <button
             type="submit"
@@ -218,7 +321,11 @@ export function InputPanel({
             {submitting ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {mode === "github" ? "Fetching & Analyzing..." : "Analyzing Diff..."}
+                {useBackgroundJob
+                  ? "Running Job..."
+                  : mode === "github"
+                  ? "Fetching & Analyzing..."
+                  : "Analyzing Diff..."}
               </>
             ) : (
               <>

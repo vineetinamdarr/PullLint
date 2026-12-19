@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Code2,
+  KeyRound,
   ListChecks,
   Loader2,
   Menu,
   Plus,
+  ScrollText,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -14,11 +16,17 @@ import {
   ApiError,
   createDiffReview,
   createGithubReview,
+  createReviewJob,
   deleteReview,
   getHealth,
   getReview,
+  getStoredApiKey,
   listReviews,
+  setStoredApiKey,
+  streamReviewJob,
+  suppressFinding,
 } from "./api/client";
+import { AuditDrawer } from "./components/AuditDrawer";
 import { DiffViewer } from "./components/DiffViewer";
 import { FindingsList } from "./components/FindingsList";
 import { InputPanel } from "./components/InputPanel";
@@ -28,6 +36,7 @@ import type {
   JumpTarget,
   ReviewDetail,
   ReviewFinding,
+  ReviewJobEvent,
   ReviewSummary,
   Severity,
 } from "./types/review";
@@ -71,9 +80,9 @@ function BrandMark() {
 }
 
 const ENGINE_SPECS = [
-  { label: "Rule Suites", value: "4 modules", detail: "SCR · SEC · HYG · CMP" },
-  { label: "Scope", value: "+Added only", detail: "Zero legacy line blame" },
-  { label: "Risk Model", value: "0–100 score", detail: "Deterministic weights" },
+  { label: "Rule Suites", value: "6 modules", detail: "SCR · SEC · HYG · CMP · AST · DEP" },
+  { label: "Policy & Export", value: ".pulllint.yml", detail: "SARIF 2.1.0 · Markdown · JSON" },
+  { label: "Ingestion", value: "Jobs + SSE", detail: "ETag cache · HMAC webhooks" },
 ];
 
 export default function App() {
@@ -85,16 +94,25 @@ export default function App() {
   const [activeReview, setActiveReview] = useState<ReviewDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [suppressingId, setSuppressingId] = useState<number | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
+  const [jobProgress, setJobProgress] = useState<ReviewJobEvent | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("diff");
   const [severityFilter, setSeverityFilter] = useState<Severity | "all">("all");
+  const [hideSuppressed, setHideSuppressed] = useState(false);
   const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(null);
 
   const [showNewModal, setShowNewModal] = useState(false);
+  const [showAuditDrawer, setShowAuditDrawer] = useState(false);
+  const [showKeyModal, setShowKeyModal] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState(() => getStoredApiKey());
+  const [hasApiKey, setHasApiKey] = useState(() => Boolean(getStoredApiKey()));
+  const [authRequiredAlert, setAuthRequiredAlert] = useState(false);
+
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
 
@@ -102,54 +120,73 @@ export default function App() {
   const listRequestRef = useRef(0);
   const jumpNonceRef = useRef(0);
   const initialSelectionDoneRef = useRef(false);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
-  const fetchReviewsList = useCallback(async (searchTerm: string, riskFloor: number) => {
-    const reqId = ++listRequestRef.current;
-    setHistoryLoading(true);
-    try {
-      const items = await listReviews({ search: searchTerm, minRisk: riskFloor });
-      if (reqId !== listRequestRef.current) return items;
-      setReviews(items);
+  const handleApiError = useCallback((err: unknown, fallback: string): string => {
+    if (err instanceof ApiError && err.status === 401) {
+      setAuthRequiredAlert(true);
+    }
+    return err instanceof Error ? err.message : fallback;
+  }, []);
+
+  const fetchReviewsList = useCallback(
+    async (searchTerm: string, riskFloor: number) => {
+      const reqId = ++listRequestRef.current;
+      setHistoryLoading(true);
+      try {
+        const items = await listReviews({ search: searchTerm, minRisk: riskFloor });
+        if (reqId !== listRequestRef.current) return items;
+        setReviews(items);
+        setGlobalError(null);
+        setAuthRequiredAlert(false);
+        return items;
+      } catch (err) {
+        if (reqId !== listRequestRef.current) return [];
+        setGlobalError(handleApiError(err, "Failed to load review history."));
+        return [];
+      } finally {
+        if (reqId === listRequestRef.current) {
+          setHistoryLoading(false);
+        }
+      }
+    },
+    [handleApiError]
+  );
+
+  const loadReviewDetail = useCallback(
+    async (id: number) => {
+      const reqId = ++activeRequestRef.current;
+      setDetailLoading(true);
       setGlobalError(null);
-      return items;
-    } catch (err) {
-      if (reqId !== listRequestRef.current) return [];
-      const message = err instanceof ApiError ? err.message : "Failed to load review history.";
-      setGlobalError(message);
-      return [];
-    } finally {
-      if (reqId === listRequestRef.current) {
-        setHistoryLoading(false);
+      try {
+        const detail = await getReview(id);
+        if (reqId !== activeRequestRef.current) return;
+        setActiveReview(detail);
+        setActiveTab("diff");
+        setSeverityFilter("all");
+        setJumpTarget(null);
+      } catch (err) {
+        if (reqId !== activeRequestRef.current) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setActiveReview(null);
+        } else {
+          setGlobalError(handleApiError(err, "Failed to load review details."));
+        }
+      } finally {
+        if (reqId === activeRequestRef.current) {
+          setDetailLoading(false);
+        }
       }
-    }
+    },
+    [handleApiError]
+  );
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+    };
   }, []);
 
-  const loadReviewDetail = useCallback(async (id: number) => {
-    const reqId = ++activeRequestRef.current;
-    setDetailLoading(true);
-    setGlobalError(null);
-    try {
-      const detail = await getReview(id);
-      if (reqId !== activeRequestRef.current) return;
-      setActiveReview(detail);
-      setActiveTab("diff");
-      setSeverityFilter("all");
-      setJumpTarget(null);
-    } catch (err) {
-      if (reqId !== activeRequestRef.current) return;
-      if (err instanceof ApiError && err.status === 404) {
-        setActiveReview(null);
-      } else {
-        setGlobalError(err instanceof Error ? err.message : "Failed to load review details.");
-      }
-    } finally {
-      if (reqId === activeRequestRef.current) {
-        setDetailLoading(false);
-      }
-    }
-  }, []);
-
-  // Backend health probe
   useEffect(() => {
     let active = true;
     getHealth()
@@ -164,7 +201,6 @@ export default function App() {
     };
   }, []);
 
-  // Debounced history fetch on mount + filter changes
   useEffect(() => {
     const timer = window.setTimeout(async () => {
       const items = await fetchReviewsList(search, minRisk);
@@ -179,11 +215,12 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [search, minRisk, fetchReviewsList, loadReviewDetail]);
 
-  // Escape closes overlays
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setShowNewModal(false);
+        setShowAuditDrawer(false);
+        setShowKeyModal(false);
         setMobileSidebarOpen(false);
       }
     };
@@ -193,7 +230,6 @@ export default function App() {
 
   const handleReviewCreated = useCallback(
     async (created: ReviewDetail) => {
-      // Cancel any stale detail load and activate immediately
       activeRequestRef.current += 1;
       setDetailLoading(false);
       setActiveReview(created);
@@ -204,7 +240,6 @@ export default function App() {
       setMobileSidebarOpen(false);
       setApiStatus("online");
 
-      // Refresh sidebar list; clear restrictive filters if the new review would be hidden
       if (search || minRisk > created.risk_score) {
         setSearch("");
         setMinRisk(0);
@@ -215,31 +250,132 @@ export default function App() {
     [fetchReviewsList, minRisk, search]
   );
 
-  const handleSubmitGithub = async (prUrl: string) => {
+  const runBackgroundJob = async (
+    payload: Parameters<typeof createReviewJob>[0]
+  ): Promise<ReviewDetail> => {
+    streamAbortRef.current?.abort();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
+    const job = await createReviewJob(payload);
+    setJobProgress({
+      id: job.id,
+      status: job.status,
+      progress: job.progress,
+      stage: job.stage,
+      review_id: job.review_id,
+    });
+
+    const finalEvent = await streamReviewJob(
+      job.id,
+      (event) => setJobProgress(event),
+      controller.signal
+    );
+
+    if (finalEvent.status === "failed") {
+      throw new Error(finalEvent.error_message || "Background analysis job failed.");
+    }
+    if (finalEvent.status !== "completed" || !finalEvent.review_id) {
+      throw new Error("Job stream ended before completion.");
+    }
+
+    return getReview(finalEvent.review_id);
+  };
+
+  const handleSubmitGithub = async (prUrl: string, useBackgroundJob: boolean) => {
     setSubmitting(true);
     setSubmitError(null);
+    setJobProgress(null);
     try {
-      const created = await createGithubReview(prUrl);
+      const created = useBackgroundJob
+        ? await runBackgroundJob({ source_type: "github", pr_url: prUrl })
+        : await createGithubReview(prUrl);
       await handleReviewCreated(created);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Failed to analyze GitHub PR.");
+      setSubmitError(handleApiError(err, "Failed to analyze GitHub PR."));
     } finally {
       setSubmitting(false);
+      setJobProgress(null);
     }
   };
 
-  const handleSubmitDiff = async (title: string | null, diffText: string) => {
+  const handleSubmitDiff = async (
+    title: string | null,
+    diffText: string,
+    policyYaml: string | null,
+    useBackgroundJob: boolean
+  ) => {
     setSubmitting(true);
     setSubmitError(null);
+    setJobProgress(null);
     try {
-      const created = await createDiffReview(title, diffText);
+      const created = useBackgroundJob
+        ? await runBackgroundJob({
+            source_type: "diff",
+            title,
+            diff_text: diffText,
+            policy_yaml: policyYaml,
+          })
+        : await createDiffReview(title, diffText, policyYaml);
       await handleReviewCreated(created);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Failed to analyze raw diff.");
+      setSubmitError(handleApiError(err, "Failed to analyze raw diff."));
     } finally {
       setSubmitting(false);
+      setJobProgress(null);
     }
   };
+
+  const handleToggleSuppress = useCallback(
+    async (findingId: number, suppress: boolean, reason?: string | null) => {
+      setSuppressingId(findingId);
+      setGlobalError(null);
+      try {
+        const updated = await suppressFinding(findingId, suppress, reason);
+        setActiveReview((prev) => {
+          if (!prev || prev.id !== updated.review_id) return prev;
+          return {
+            ...prev,
+            risk_score: updated.review_risk_score,
+            risk_rating: updated.review_risk_rating,
+            policy_passed: updated.review_policy_passed,
+            critical_count: updated.review_critical_count,
+            warning_count: updated.review_warning_count,
+            info_count: updated.review_info_count,
+            findings: prev.findings.map((item) =>
+              item.id === updated.id
+                ? {
+                    ...item,
+                    is_suppressed: updated.is_suppressed,
+                    suppression_reason: updated.suppression_reason,
+                  }
+                : item
+            ),
+          };
+        });
+        setReviews((prev) =>
+          prev.map((row) =>
+            row.id === updated.review_id
+              ? {
+                  ...row,
+                  risk_score: updated.review_risk_score,
+                  risk_rating: updated.review_risk_rating,
+                  policy_passed: updated.review_policy_passed,
+                  critical_count: updated.review_critical_count,
+                  warning_count: updated.review_warning_count,
+                  info_count: updated.review_info_count,
+                }
+              : row
+          )
+        );
+      } catch (err) {
+        setGlobalError(handleApiError(err, "Failed to update finding suppression."));
+      } finally {
+        setSuppressingId(null);
+      }
+    },
+    [handleApiError]
+  );
 
   const handleDeleteReview = async (id: number) => {
     setDeletingId(id);
@@ -249,7 +385,6 @@ export default function App() {
       const remaining = reviews.filter((item) => item.id !== id);
       setReviews(remaining);
 
-      // If deleting the active review, cleanly switch to next or clear detail pane
       if (activeReview?.id === id) {
         activeRequestRef.current += 1;
         setJumpTarget(null);
@@ -262,10 +397,18 @@ export default function App() {
         }
       }
     } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : "Failed to delete review.");
+      setGlobalError(handleApiError(err, "Failed to delete review."));
     } finally {
       setDeletingId(null);
     }
+  };
+
+  const handleSaveApiKey = () => {
+    setStoredApiKey(apiKeyDraft);
+    setHasApiKey(Boolean(apiKeyDraft.trim()));
+    setShowKeyModal(false);
+    setAuthRequiredAlert(false);
+    void fetchReviewsList(search, minRisk);
   };
 
   const handleJumpToFinding = useCallback((finding: ReviewFinding) => {
@@ -289,11 +432,16 @@ export default function App() {
 
   const openNewReview = () => {
     setSubmitError(null);
+    setJobProgress(null);
     setMobileSidebarOpen(false);
     if (activeReview) {
       setShowNewModal(true);
     }
   };
+
+  const activeFindingsCount = activeReview
+    ? activeReview.findings.filter((f) => !f.is_suppressed).length
+    : 0;
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
@@ -324,15 +472,45 @@ export default function App() {
                 PullLint
               </span>
               <span className="hidden font-mono text-[10px] uppercase tracking-widest text-ink-faint sm:inline">
-                Static PR Review
+                AST & Policy Workbench
               </span>
             </div>
           </button>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAuditDrawer(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
+          >
+            <ScrollText className="h-3.5 w-3.5 text-sky-400" />
+            <span className="hidden sm:inline">Audit Log</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setApiKeyDraft(getStoredApiKey());
+              setShowKeyModal(true);
+            }}
+            title="Configure optional X-PullLint-Key header"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              authRequiredAlert
+                ? "border-rose-500/45 bg-rose-500/15 text-rose-200"
+                : hasApiKey
+                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                : "border-line bg-canvas text-ink-muted hover:border-line-strong hover:text-ink"
+            }`}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {authRequiredAlert ? "Key Required" : hasApiKey ? "Key Set" : "API Key"}
+            </span>
+          </button>
+
           <div
-            className="hidden items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] sm:inline-flex"
+            className="hidden items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] md:inline-flex"
             title="FastAPI backend status"
           >
             <span
@@ -360,7 +538,7 @@ export default function App() {
               className="hover-lift inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
             >
               <Plus className="h-3.5 w-3.5" />
-              New Review
+              <span className="hidden sm:inline">New Review</span>
             </button>
           )}
         </div>
@@ -446,7 +624,11 @@ export default function App() {
             </div>
           ) : activeReview ? (
             <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
-              <SummaryHeader review={activeReview} onJumpToSeverity={handleJumpToSeverity} />
+              <SummaryHeader
+                review={activeReview}
+                onJumpToSeverity={handleJumpToSeverity}
+                onExportError={(msg) => setGlobalError(msg)}
+              />
 
               {/* Workspace Tabs */}
               <div className="flex items-center justify-between border-b border-line">
@@ -457,9 +639,7 @@ export default function App() {
                     aria-selected={activeTab === "diff"}
                     onClick={() => setActiveTab("diff")}
                     className={`relative inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-                      activeTab === "diff"
-                        ? "text-ink"
-                        : "text-ink-muted hover:text-ink"
+                      activeTab === "diff" ? "text-ink" : "text-ink-muted hover:text-ink"
                     }`}
                   >
                     <Code2 className="h-4 w-4" />
@@ -478,21 +658,19 @@ export default function App() {
                     aria-selected={activeTab === "findings"}
                     onClick={() => setActiveTab("findings")}
                     className={`relative inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-                      activeTab === "findings"
-                        ? "text-ink"
-                        : "text-ink-muted hover:text-ink"
+                      activeTab === "findings" ? "text-ink" : "text-ink-muted hover:text-ink"
                     }`}
                   >
                     <ListChecks className="h-4 w-4" />
                     All Findings
                     <span
                       className={`tabular-nums rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                        activeReview.findings.length > 0
+                        activeFindingsCount > 0
                           ? "bg-rose-500/15 text-rose-300"
                           : "bg-emerald-500/15 text-emerald-300"
                       }`}
                     >
-                      {activeReview.findings.length}
+                      {activeFindingsCount}
                     </span>
                     {activeTab === "findings" && (
                       <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-emerald-400" />
@@ -506,25 +684,32 @@ export default function App() {
                   files={activeReview.files}
                   findings={activeReview.findings}
                   jumpTarget={jumpTarget}
+                  hideSuppressed={hideSuppressed}
+                  suppressingId={suppressingId}
+                  onHideSuppressedChange={setHideSuppressed}
+                  onToggleSuppress={handleToggleSuppress}
                   onJumpConsumed={handleJumpConsumed}
                 />
               ) : (
                 <FindingsList
                   findings={activeReview.findings}
                   severityFilter={severityFilter}
+                  hideSuppressed={hideSuppressed}
+                  suppressingId={suppressingId}
                   onSeverityFilterChange={setSeverityFilter}
+                  onHideSuppressedChange={setHideSuppressed}
+                  onToggleSuppress={handleToggleSuppress}
                   onJumpToFinding={handleJumpToFinding}
                 />
               )}
             </div>
           ) : (
-            /* Empty / Workbench Landing View */
             <div className="bg-engineering-grid min-h-[calc(100vh-3.5rem)]">
               <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-14">
                 <div className="animate-fade-up max-w-2xl">
                   <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] font-medium text-emerald-300">
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    Deterministic static analysis · Python + FastAPI
+                    AST + policy static analysis · FastAPI + SSE
                   </div>
 
                   <h1 className="mt-4 font-display text-3xl font-bold leading-[1.08] tracking-tight text-ink sm:text-4xl lg:text-[44px]">
@@ -532,12 +717,16 @@ export default function App() {
                   </h1>
 
                   <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
-                    Paste any public GitHub Pull Request URL or raw{" "}
+                    Analyze any public GitHub Pull Request or raw{" "}
                     <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-ink">
                       git diff
-                    </code>
-                    . PullLint parses every hunk, flags secrets, security sinks, hygiene debt, and
-                    complexity spikes on added lines only, and scores risk from 0 to 100.
+                    </code>{" "}
+                    with optional{" "}
+                    <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-ink">
+                      .pulllint.yml
+                    </code>{" "}
+                    policies, Python AST checks, dependency drift detection, live SSE jobs, and
+                    SARIF/Markdown exports.
                   </p>
                 </div>
 
@@ -545,6 +734,7 @@ export default function App() {
                   <InputPanel
                     submitting={submitting}
                     error={submitError}
+                    jobProgress={jobProgress}
                     onClearError={() => setSubmitError(null)}
                     onSubmitGithub={handleSubmitGithub}
                     onSubmitDiff={handleSubmitDiff}
@@ -572,7 +762,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* New Review Modal (when viewing an existing review) */}
+      {/* New Review Modal */}
       {showNewModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
@@ -602,6 +792,7 @@ export default function App() {
               compact
               submitting={submitting}
               error={submitError}
+              jobProgress={jobProgress}
               onClearError={() => setSubmitError(null)}
               onSubmitGithub={handleSubmitGithub}
               onSubmitDiff={handleSubmitDiff}
@@ -609,6 +800,86 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* API Key Modal */}
+      {showKeyModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Configure PullLint API key"
+          onClick={() => setShowKeyModal(false)}
+        >
+          <div
+            className="animate-modal-enter w-full max-w-md rounded-xl border border-line bg-surface p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-emerald-400" />
+                <h2 className="font-display text-sm font-semibold text-ink">
+                  Workspace API Key
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowKeyModal(false)}
+                aria-label="Close API key settings"
+                className="rounded-md p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+              Only required when the backend runs with{" "}
+              <code className="rounded bg-surface-elevated px-1 py-0.5 font-mono text-[11px] text-ink">
+                REQUIRE_AUTH=true
+              </code>
+              . Stored locally in your browser and sent via{" "}
+              <code className="rounded bg-surface-elevated px-1 py-0.5 font-mono text-[11px] text-ink">
+                X-PullLint-Key
+              </code>
+              .
+            </p>
+            <input
+              type="password"
+              value={apiKeyDraft}
+              onChange={(e) => setApiKeyDraft(e.target.value)}
+              placeholder="Enter API key (leave blank to clear)"
+              className="mt-3 w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-faint focus:border-emerald-500/60"
+            />
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setApiKeyDraft("");
+                  setStoredApiKey("");
+                  setHasApiKey(false);
+                  setShowKeyModal(false);
+                  void fetchReviewsList(search, minRisk);
+                }}
+                className="rounded-md border border-line bg-canvas px-3 py-1.5 text-xs text-ink-muted hover:text-ink"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveApiKey}
+                className="rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+              >
+                Save Key
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Audit Log Slide-Over Drawer */}
+      <AuditDrawer
+        open={showAuditDrawer}
+        onClose={() => setShowAuditDrawer(false)}
+        onAuthError={() => setAuthRequiredAlert(true)}
+      />
     </div>
   );
 }
