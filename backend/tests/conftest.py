@@ -14,6 +14,8 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app import main as app_main  # noqa: E402
 from app.db import Base, get_db  # noqa: E402
+from app.services.github_client import clear_github_cache  # noqa: E402
+from app.services.jobs import get_session_factory  # noqa: E402
 from app import models  # noqa: E402, F401
 
 
@@ -64,10 +66,13 @@ def client(test_session_factory, monkeypatch) -> Generator[TestClient, None, Non
         finally:
             db.close()
 
+    clear_github_cache()
     monkeypatch.setattr(app_main, "init_db", lambda: None)
     app_main.app.dependency_overrides[get_db] = _override_get_db
+    app_main.app.dependency_overrides[get_session_factory] = lambda: test_session_factory
     try:
         with TestClient(app_main.app) as test_client:
             yield test_client
     finally:
         app_main.app.dependency_overrides.clear()
+        clear_github_cache()

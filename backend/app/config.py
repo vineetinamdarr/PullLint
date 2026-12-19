@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     github_token: str | None = None
     github_api_base_url: str = "https://api.github.com"
     github_timeout_seconds: float = 20.0
+    github_cache_ttl_seconds: int = 300
+    github_webhook_secret: str | None = None
+    require_auth: bool = False
+    api_key: str | None = None
     max_diff_size_bytes: int = 5 * 1024 * 1024  # 5 MB
     cors_origins: Annotated[list[str], NoDecode] = [
         "http://localhost:5173",
@@ -45,7 +49,7 @@ class Settings(BaseSettings):
             return [origin.strip() for origin in raw.split(",") if origin.strip()]
         return value
 
-    @field_validator("github_token", mode="before")
+    @field_validator("github_token", "github_webhook_secret", "api_key", mode="before")
     @classmethod
     def normalize_optional_token(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

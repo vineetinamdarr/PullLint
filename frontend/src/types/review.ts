@@ -4,6 +4,8 @@ export type RiskRating = "Low" | "Medium" | "High";
 export type FileStatus = "added" | "modified" | "deleted" | "renamed";
 export type DiffLineType = "add" | "remove" | "context";
 export type SourceType = "github" | "diff";
+export type JobStatus = "queued" | "running" | "completed" | "failed";
+export type ExportFormat = "sarif" | "markdown" | "json";
 
 export interface DiffLine {
   type: DiffLineType;
@@ -44,6 +46,19 @@ export interface ReviewFinding {
   line_content: string;
   message: string;
   suggestion: string;
+  fingerprint: string;
+  is_suppressed: boolean;
+  suppression_reason: string | null;
+}
+
+export interface SuppressFindingResponse extends ReviewFinding {
+  review_id: number;
+  review_risk_score: number;
+  review_risk_rating: RiskRating;
+  review_policy_passed: boolean;
+  review_critical_count: number;
+  review_warning_count: number;
+  review_info_count: number;
 }
 
 export interface ReviewSummary {
@@ -66,14 +81,53 @@ export interface ReviewSummary {
   critical_count: number;
   warning_count: number;
   info_count: number;
+  policy_passed: boolean;
+  fail_on_risk_score: number | null;
   created_at: string;
 }
 
 export interface ReviewDetail extends ReviewSummary {
   pr_body: string | null;
+  policy_yaml: string | null;
   raw_diff: string;
   files: ReviewFile[];
   findings: ReviewFinding[];
+}
+
+export interface ReviewJob {
+  id: string;
+  source_type: SourceType;
+  status: JobStatus;
+  progress: number;
+  stage: string;
+  pr_url: string | null;
+  title: string | null;
+  review_id: number | null;
+  error_message: string | null;
+  delivery_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReviewJobEvent {
+  id: string;
+  source_type?: SourceType;
+  status: JobStatus | "timeout";
+  progress?: number;
+  stage?: string;
+  review_id?: number | null;
+  error_message?: string | null;
+  updated_at?: string | null;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  action: string;
+  actor: string;
+  resource_type: string;
+  resource_id: string;
+  details: string | null;
+  created_at: string;
 }
 
 export interface HealthResponse {

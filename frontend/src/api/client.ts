@@ -1,12 +1,44 @@
 import type {
+  AuditLogEntry,
   DeleteReviewResponse,
+  ExportFormat,
   HealthResponse,
   ReviewDetail,
+  ReviewJob,
+  ReviewJobEvent,
   ReviewSummary,
+  SuppressFindingResponse,
 } from "../types/review";
 
 const rawBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "";
 const API_BASE_URL = rawBaseUrl.replace(/\/+$/, "");
+const API_KEY_STORAGE_KEY = "pulllint_api_key";
+
+export function getStoredApiKey(): string {
+  try {
+    return window.localStorage.getItem(API_KEY_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredApiKey(value: string): void {
+  try {
+    const trimmed = value.trim();
+    if (trimmed) {
+      window.localStorage.setItem(API_KEY_STORAGE_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(API_KEY_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota/privacy failures.
+  }
+}
+
+function authHeaders(): Record<string, string> {
+  const key = getStoredApiKey().trim();
+  return key ? { "X-PullLint-Key": key } : {};
+}
 
 export class ApiError extends Error {
   status: number;
@@ -18,6 +50,24 @@ export class ApiError extends Error {
   }
 }
 
+async function parseErrorDetail(response: Response): Promise<string> {
+  let detail = `Request failed with status ${response.status}.`;
+  try {
+    const payload = (await response.json()) as { detail?: unknown };
+    if (typeof payload.detail === "string" && payload.detail.trim()) {
+      detail = payload.detail;
+    } else if (Array.isArray(payload.detail) && payload.detail.length > 0) {
+      const first = payload.detail[0] as { msg?: string };
+      if (first?.msg) {
+        detail = first.msg;
+      }
+    }
+  } catch {
+    // Keep fallback status message when body is non-JSON.
+  }
+  return detail;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${path}`;
   let response: Response;
@@ -26,6 +76,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: {
         "Content-Type": "application/json",
+        ...authHeaders(),
         ...init?.headers,
       },
     });
@@ -37,21 +88,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    let detail = `Request failed with status ${response.status}.`;
-    try {
-      const payload = (await response.json()) as { detail?: unknown };
-      if (typeof payload.detail === "string" && payload.detail.trim()) {
-        detail = payload.detail;
-      } else if (Array.isArray(payload.detail) && payload.detail.length > 0) {
-        const first = payload.detail[0] as { msg?: string };
-        if (first?.msg) {
-          detail = first.msg;
-        }
-      }
-    } catch {
-      // Keep fallback status message when body is non-JSON.
-    }
-    throw new ApiError(detail, response.status);
+    throw new ApiError(await parseErrorDetail(response), response.status);
   }
 
   return (await response.json()) as T;
@@ -89,10 +126,18 @@ export function createGithubReview(prUrl: string): Promise<ReviewDetail> {
   });
 }
 
-export function createDiffReview(title: string | null, diffText: string): Promise<ReviewDetail> {
+export function createDiffReview(
+  title: string | null,
+  diffText: string,
+  policyYaml?: string | null
+): Promise<ReviewDetail> {
   return request<ReviewDetail>("/api/v1/reviews/diff", {
     method: "POST",
-    body: JSON.stringify({ title: title?.trim() || null, diff_text: diffText }),
+    body: JSON.stringify({
+      title: title?.trim() || null,
+      diff_text: diffText,
+      policy_yaml: policyYaml?.trim() || null,
+    }),
   });
 }
 
@@ -100,4 +145,155 @@ export function deleteReview(id: number): Promise<DeleteReviewResponse> {
   return request<DeleteReviewResponse>(`/api/v1/reviews/${id}`, {
     method: "DELETE",
   });
+}
+
+export function suppressFinding(
+  findingId: number,
+  isSuppressed: boolean,
+  suppressionReason?: string | null
+): Promise<SuppressFindingResponse> {
+  return request<SuppressFindingResponse>(`/api/v1/findings/${findingId}/suppress`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      is_suppressed: isSuppressed,
+      suppression_reason: suppressionReason?.trim() || null,
+    }),
+  });
+}
+
+export function getExportUrl(reviewId: number, format: ExportFormat): string {
+  return `${API_BASE_URL}/api/v1/reviews/${reviewId}/export?format=${format}`;
+}
+
+export async function downloadExport(reviewId: number, format: ExportFormat): Promise<void> {
+  const url = getExportUrl(reviewId, format);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { ...authHeaders() },
+    });
+  } catch {
+    throw new ApiError("Could not reach the PullLint API to export this report.", 0);
+  }
+  if (!response.ok) {
+    throw new ApiError(await parseErrorDetail(response), response.status);
+  }
+
+  const blob = await response.blob();
+  const ext = format === "sarif" ? "sarif.json" : format === "markdown" ? "md" : "json";
+  const filename = `pulllint-review-${reviewId}.${ext}`;
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+export interface CreateJobPayload {
+  source_type: "github" | "diff";
+  pr_url?: string | null;
+  title?: string | null;
+  diff_text?: string | null;
+  policy_yaml?: string | null;
+}
+
+export function createReviewJob(payload: CreateJobPayload): Promise<ReviewJob> {
+  return request<ReviewJob>("/api/v1/reviews/jobs", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getReviewJob(jobId: string): Promise<ReviewJob> {
+  return request<ReviewJob>(`/api/v1/reviews/jobs/${jobId}`);
+}
+
+/**
+ * Fetch-based SSE client so optional X-PullLint-Key headers are supported cleanly.
+ */
+export async function streamReviewJob(
+  jobId: string,
+  onEvent: (event: ReviewJobEvent) => void,
+  signal?: AbortSignal
+): Promise<ReviewJobEvent> {
+  const url = `${API_BASE_URL}/api/v1/reviews/jobs/${jobId}/stream`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: {
+        Accept: "text/event-stream",
+        ...authHeaders(),
+      },
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) {
+      throw err;
+    }
+    throw new ApiError("Lost connection to the review job progress stream.", 0);
+  }
+
+  if (!response.ok || !response.body) {
+    throw new ApiError(await parseErrorDetail(response), response.status);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let lastEvent: ReviewJobEvent = { id: jobId, status: "running", progress: 0, stage: "queued" };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? "";
+
+      for (const frame of frames) {
+        const lines = frame.split(/\r?\n/);
+        let eventType = "message";
+        const dataParts: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            eventType = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataParts.push(line.slice(5).trim());
+          }
+        }
+        if (dataParts.length === 0) continue;
+        try {
+          const parsed = JSON.parse(dataParts.join("\n")) as Partial<ReviewJobEvent>;
+          const merged: ReviewJobEvent = {
+            id: parsed.id ?? jobId,
+            status: (parsed.status ?? (eventType === "completed" ? "completed" : eventType === "failed" ? "failed" : "running")) as ReviewJobEvent["status"],
+            progress: parsed.progress,
+            stage: parsed.stage,
+            review_id: parsed.review_id ?? null,
+            error_message: parsed.error_message ?? null,
+            updated_at: parsed.updated_at ?? null,
+          };
+          lastEvent = merged;
+          onEvent(merged);
+          if (merged.status === "completed" || merged.status === "failed" || merged.status === "timeout") {
+            return merged;
+          }
+        } catch {
+          // Ignore malformed SSE frames.
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return lastEvent;
+}
+
+export function listAuditLogs(limit = 50): Promise<AuditLogEntry[]> {
+  return request<AuditLogEntry[]>(`/api/v1/audit?limit=${limit}`);
 }

@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Info,
   Lightbulb,
   Search,
@@ -12,11 +14,16 @@ import {
 
 import type { Category, ReviewFinding, Severity } from "../types/review";
 import { CATEGORY_LABELS, SEVERITY_META } from "../utils/format";
+import { SuppressControl } from "./SuppressControl";
 
 interface FindingsListProps {
   findings: ReviewFinding[];
   severityFilter: Severity | "all";
+  hideSuppressed: boolean;
+  suppressingId: number | null;
   onSeverityFilterChange: (value: Severity | "all") => void;
+  onHideSuppressedChange: (value: boolean) => void;
+  onToggleSuppress: (findingId: number, suppress: boolean, reason?: string | null) => Promise<void>;
   onJumpToFinding: (finding: ReviewFinding) => void;
 }
 
@@ -44,32 +51,46 @@ function SeverityIcon({ severity, className }: { severity: Severity; className?:
 export function FindingsList({
   findings,
   severityFilter,
+  hideSuppressed,
+  suppressingId,
   onSeverityFilterChange,
+  onHideSuppressedChange,
+  onToggleSuppress,
   onJumpToFinding,
 }: FindingsListProps) {
   const [categoryFilter, setCategoryFilter] = useState<Category | "all">("all");
   const [query, setQuery] = useState("");
 
+  const suppressedCount = useMemo(
+    () => findings.reduce((sum, f) => sum + (f.is_suppressed ? 1 : 0), 0),
+    [findings]
+  );
+
+  const pool = useMemo(
+    () => (hideSuppressed ? findings.filter((f) => !f.is_suppressed) : findings),
+    [findings, hideSuppressed]
+  );
+
   const counts = useMemo(() => {
-    const bySev = { all: findings.length, critical: 0, warning: 0, info: 0 };
-    for (const f of findings) {
+    const bySev = { all: pool.length, critical: 0, warning: 0, info: 0 };
+    for (const f of pool) {
       bySev[f.severity] += 1;
     }
     return bySev;
-  }, [findings]);
+  }, [pool]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return findings.filter((item) => {
+    return pool.filter((item) => {
       if (severityFilter !== "all" && item.severity !== severityFilter) return false;
       if (categoryFilter !== "all" && item.category !== categoryFilter) return false;
       if (needle) {
-        const hay = `${item.rule_id} ${item.file_path} ${item.message} ${item.line_content} ${item.category}`.toLowerCase();
+        const hay = `${item.rule_id} ${item.file_path} ${item.message} ${item.line_content} ${item.category} ${item.fingerprint}`.toLowerCase();
         if (!hay.includes(needle)) return false;
       }
       return true;
     });
-  }, [findings, severityFilter, categoryFilter, query]);
+  }, [pool, severityFilter, categoryFilter, query]);
 
   if (findings.length === 0) {
     return (
@@ -79,8 +100,8 @@ export function FindingsList({
           Zero findings detected
         </h3>
         <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-ink-muted">
-          No secrets, security issues, hygiene warnings, or complexity hotspots were found on
-          added lines in this diff.
+          No secrets, security issues, hygiene warnings, AST bugs, or dependency risks were found
+          on added lines in this diff.
         </p>
       </div>
     );
@@ -127,6 +148,29 @@ export function FindingsList({
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => onHideSuppressedChange(!hideSuppressed)}
+            aria-pressed={hideSuppressed}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              hideSuppressed
+                ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                : "border-line-strong bg-canvas text-ink-muted hover:text-ink"
+            }`}
+          >
+            {hideSuppressed ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+            Hide muted
+            {suppressedCount > 0 && (
+              <span className="tabular-nums font-mono text-[10px] opacity-80">
+                ({suppressedCount})
+              </span>
+            )}
+          </button>
         </div>
 
         <div className="relative w-full lg:w-64">
@@ -163,6 +207,7 @@ export function FindingsList({
             onClick={() => {
               onSeverityFilterChange("all");
               setCategoryFilter("all");
+              onHideSuppressedChange(false);
               setQuery("");
             }}
             className="mt-2.5 rounded-md border border-line-strong bg-surface-elevated px-3 py-1.5 text-xs text-emerald-300 hover:bg-surface-hover"
@@ -176,50 +221,88 @@ export function FindingsList({
             {filtered.map((finding) => {
               const meta = SEVERITY_META[finding.severity];
               return (
-                <li key={finding.id}>
-                  <button
-                    type="button"
-                    onClick={() => onJumpToFinding(finding)}
-                    className={`group flex w-full flex-col gap-2.5 border-l-[3px] px-4 py-3.5 text-left transition-colors hover:bg-surface-hover/80 sm:flex-row sm:items-start sm:justify-between ${meta.borderLeftClass}`}
-                  >
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${meta.badgeClass}`}
-                        >
-                          <SeverityIcon severity={finding.severity} className="h-3 w-3" />
-                          {meta.label}
+                <li
+                  key={finding.id}
+                  onClick={() => onJumpToFinding(finding)}
+                  className={`group flex cursor-pointer flex-col gap-3 border-l-[3px] px-4 py-3.5 transition-colors hover:bg-surface-hover/80 sm:flex-row sm:items-start sm:justify-between ${
+                    finding.is_suppressed
+                      ? "border-l-line-strong bg-surface/50 opacity-75"
+                      : meta.borderLeftClass
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${meta.badgeClass}`}
+                      >
+                        <SeverityIcon severity={finding.severity} className="h-3 w-3" />
+                        {meta.label}
+                      </span>
+                      <span className="rounded border border-line-strong bg-canvas px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink">
+                        {finding.rule_id}
+                      </span>
+                      <span className="rounded bg-surface-elevated px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+                        {CATEGORY_LABELS[finding.category]}
+                      </span>
+                      <span className="tabular-nums truncate font-mono text-[11px] text-emerald-400/90 group-hover:text-emerald-300">
+                        {finding.file_path}:{finding.line_number}
+                      </span>
+                      {finding.is_suppressed && (
+                        <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                          <EyeOff className="h-3 w-3" />
+                          Muted
                         </span>
-                        <span className="rounded border border-line-strong bg-canvas px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink">
-                          {finding.rule_id}
-                        </span>
-                        <span className="rounded bg-surface-elevated px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-ink-muted">
-                          {CATEGORY_LABELS[finding.category]}
-                        </span>
-                        <span className="tabular-nums truncate font-mono text-[11px] text-emerald-400/90 group-hover:text-emerald-300">
-                          {finding.file_path}:{finding.line_number}
-                        </span>
-                      </div>
+                      )}
+                    </div>
 
-                      <p className="text-[13px] font-medium leading-snug text-ink">
-                        {finding.message}
+                    <p
+                      className={`text-[13px] font-medium leading-snug ${
+                        finding.is_suppressed
+                          ? "text-ink-muted line-through decoration-ink-faint/60"
+                          : "text-ink"
+                      }`}
+                    >
+                      {finding.message}
+                    </p>
+
+                    {finding.is_suppressed && finding.suppression_reason && (
+                      <p className="font-mono text-[10px] text-amber-300/80">
+                        Suppression reason: {finding.suppression_reason}
                       </p>
+                    )}
 
-                      <pre className="overflow-x-auto rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink-muted">
-                        {finding.line_content}
-                      </pre>
+                    <pre className="overflow-x-auto rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink-muted">
+                      {finding.line_content}
+                    </pre>
 
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-ink-faint">
                         <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400/80" />
                         <span>{finding.suggestion}</span>
                       </p>
+                      {finding.fingerprint && (
+                        <span
+                          className="font-mono text-[10px] text-ink-faint/70"
+                          title={`Fingerprint: ${finding.fingerprint}`}
+                        >
+                          #{finding.fingerprint.slice(0, 8)}
+                        </span>
+                      )}
                     </div>
+                  </div>
 
-                    <span className="inline-flex shrink-0 items-center gap-1 self-start rounded-md border border-line bg-surface-elevated px-2.5 py-1 text-[11px] font-medium text-ink-muted transition-all group-hover:border-emerald-500/40 group-hover:text-emerald-300">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-elevated px-2.5 py-1 text-[11px] font-medium text-ink-muted transition-all group-hover:border-emerald-500/40 group-hover:text-emerald-300">
                       Jump to line
                       <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                     </span>
-                  </button>
+                    <SuppressControl
+                      findingId={finding.id}
+                      isSuppressed={finding.is_suppressed}
+                      busy={suppressingId === finding.id}
+                      onToggleSuppress={onToggleSuppress}
+                    />
+                  </div>
                 </li>
               );
             })}

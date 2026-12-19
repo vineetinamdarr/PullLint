@@ -1,29 +1,52 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Download,
   ExternalLink,
+  EyeOff,
   FileCode2,
   FileDiff,
   GitBranch,
   GitPullRequest,
   Info,
+  Loader2,
   ShieldAlert,
+  ShieldX,
 } from "lucide-react";
 
-import type { ReviewDetail, Severity } from "../types/review";
+import { downloadExport } from "../api/client";
+import type { ExportFormat, ReviewDetail, Severity } from "../types/review";
 import { RISK_META, formatFullDate } from "../utils/format";
 
 interface SummaryHeaderProps {
   review: ReviewDetail;
   onJumpToSeverity: (severity: Severity) => void;
+  onExportError?: (message: string) => void;
 }
 
 const RADIUS = 38;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-export function SummaryHeader({ review, onJumpToSeverity }: SummaryHeaderProps) {
+const EXPORT_OPTIONS: Array<{ format: ExportFormat; label: string; hint: string }> = [
+  { format: "sarif", label: "SARIF 2.1.0", hint: "GitHub Code Scanning" },
+  { format: "markdown", label: "Markdown PR Comment", hint: "Summary table (.md)" },
+  { format: "json", label: "JSON Report", hint: "Machine-readable schema" },
+];
+
+export function SummaryHeader({
+  review,
+  onJumpToSeverity,
+  onExportError,
+}: SummaryHeaderProps) {
   const [displayScore, setDisplayScore] = useState(0);
   const [ringReady, setRingReady] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
+  const [exportedFormat, setExportedFormat] = useState<ExportFormat | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const prefersReduced =
@@ -37,22 +60,18 @@ export function SummaryHeader({ review, onJumpToSeverity }: SummaryHeaderProps) 
     }
 
     setRingReady(false);
-    setDisplayScore(0);
-
-    const frame = requestAnimationFrame(() => {
-      setRingReady(true);
-    });
+    const frame = requestAnimationFrame(() => setRingReady(true));
 
     const target = review.risk_score;
-    const duration = 640;
+    const startVal = displayScore;
+    const duration = 560;
     const start = performance.now();
     let rafId = 0;
 
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / duration);
-      // Ease out cubic
       const eased = 1 - Math.pow(1 - t, 3);
-      setDisplayScore(Math.round(target * eased));
+      setDisplayScore(Math.round(startVal + (target - startVal) * eased));
       if (t < 1) {
         rafId = requestAnimationFrame(tick);
       }
@@ -63,11 +82,44 @@ export function SummaryHeader({ review, onJumpToSeverity }: SummaryHeaderProps) 
       cancelAnimationFrame(frame);
       cancelAnimationFrame(rafId);
     };
-  }, [review.id, review.risk_score]);
+  }, [review.id, review.risk_score]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setExportOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setExportOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [exportOpen]);
+
+  const handleExport = async (format: ExportFormat) => {
+    setExportingFormat(format);
+    try {
+      await downloadExport(review.id, format);
+      setExportedFormat(format);
+      window.setTimeout(() => setExportedFormat(null), 1600);
+      setExportOpen(false);
+    } catch (err) {
+      onExportError?.(err instanceof Error ? err.message : "Failed to export report.");
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   const riskMeta = RISK_META[review.risk_rating];
   const progress = ringReady ? review.risk_score / 100 : 0;
   const dashOffset = CIRCUMFERENCE * (1 - progress);
+  const suppressedCount = review.findings.filter((f) => f.is_suppressed).length;
 
   return (
     <section
@@ -103,13 +155,15 @@ export function SummaryHeader({ review, onJumpToSeverity }: SummaryHeaderProps) 
                 strokeDasharray={CIRCUMFERENCE}
                 strokeDashoffset={dashOffset}
                 style={{
-                  transition: "stroke-dashoffset 720ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  transition: "stroke-dashoffset 680ms cubic-bezier(0.22, 1, 0.36, 1)",
                   filter: `drop-shadow(0 0 8px ${riskMeta.glow})`,
                 }}
               />
             </svg>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-              <span className={`tabular-nums font-display text-2xl font-bold leading-none ${riskMeta.textClass}`}>
+              <span
+                className={`tabular-nums font-display text-2xl font-bold leading-none ${riskMeta.textClass}`}
+              >
                 {displayScore}
               </span>
               <span className="mt-1 font-mono text-[9px] uppercase tracking-wider text-ink-faint">
@@ -125,6 +179,32 @@ export function SummaryHeader({ review, onJumpToSeverity }: SummaryHeaderProps) 
               >
                 {review.risk_rating} Risk
               </span>
+
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${
+                  review.policy_passed
+                    ? "border-emerald-500/30 bg-emerald-500/12 text-emerald-300"
+                    : "border-rose-500/35 bg-rose-500/15 text-rose-300"
+                }`}
+                title={
+                  review.fail_on_risk_score !== null
+                    ? `Policy gate requires risk score < ${review.fail_on_risk_score}`
+                    : "No fail_on_risk_score threshold configured"
+                }
+              >
+                {review.policy_passed ? (
+                  <CheckCircle2 className="h-3 w-3" />
+                ) : (
+                  <ShieldX className="h-3 w-3" />
+                )}
+                Policy {review.policy_passed ? "Pass" : "Fail"}
+                {review.fail_on_risk_score !== null && (
+                  <span className="opacity-75">
+                    {review.policy_passed ? `<${review.fail_on_risk_score}` : `≥${review.fail_on_risk_score}`}
+                  </span>
+                )}
+              </span>
+
               {review.source_type === "github" && review.pr_state && (
                 <span className="rounded-full border border-line bg-surface-elevated px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-ink-muted">
                   {review.pr_state}
@@ -176,13 +256,19 @@ export function SummaryHeader({ review, onJumpToSeverity }: SummaryHeaderProps) 
                   Raw unified diff
                 </span>
               )}
+              {suppressedCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                  <EyeOff className="h-3 w-3 text-amber-400/80" />
+                  {suppressedCount} muted
+                </span>
+              )}
             </div>
 
             <p className="text-xs text-ink-faint">{riskMeta.description}</p>
           </div>
         </div>
 
-        {/* Right: Severity & diff metrics */}
+        {/* Right: Severity pills + Export menu + Diff metrics */}
         <div className="flex flex-col gap-2.5 md:items-end">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -214,6 +300,55 @@ export function SummaryHeader({ review, onJumpToSeverity }: SummaryHeaderProps) 
               <span className="tabular-nums font-mono font-semibold">{review.info_count}</span>
               <span className="text-sky-200/80">Info</span>
             </button>
+
+            {/* Export dropdown */}
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setExportOpen((prev) => !prev)}
+                aria-expanded={exportOpen}
+                aria-haspopup="menu"
+                className="hover-lift inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-elevated px-3 py-1.5 text-xs font-medium text-ink hover:border-emerald-500/40 hover:text-emerald-300"
+              >
+                <Download className="h-3.5 w-3.5 text-emerald-400" />
+                Export
+                <ChevronDown className="h-3.5 w-3.5 text-ink-faint" />
+              </button>
+
+              {exportOpen && (
+                <div
+                  role="menu"
+                  className="animate-fade-in absolute right-0 z-30 mt-1.5 w-56 overflow-hidden rounded-lg border border-line-strong bg-surface-elevated p-1 shadow-2xl"
+                >
+                  {EXPORT_OPTIONS.map((opt) => {
+                    const busy = exportingFormat === opt.format;
+                    const done = exportedFormat === opt.format;
+                    return (
+                      <button
+                        key={opt.format}
+                        type="button"
+                        role="menuitem"
+                        disabled={Boolean(exportingFormat)}
+                        onClick={() => void handleExport(opt.format)}
+                        className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left transition-colors hover:bg-surface-hover disabled:opacity-60"
+                      >
+                        <div>
+                          <div className="text-xs font-medium text-ink">{opt.label}</div>
+                          <div className="text-[10px] text-ink-faint">{opt.hint}</div>
+                        </div>
+                        {busy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                        ) : done ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5 text-ink-faint" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="tabular-nums flex items-center gap-3 font-mono text-xs text-ink-muted">
