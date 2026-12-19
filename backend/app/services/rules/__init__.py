@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
+import hashlib
 from pathlib import PurePosixPath
 from typing import Literal
 
@@ -19,6 +20,8 @@ LOCKFILE_NAMES = frozenset(
         "composer.lock",
         "gemfile.lock",
         "pipfile.lock",
+        "bun.lock",
+        "bun.lockb",
     }
 )
 
@@ -28,6 +31,20 @@ DATA_OR_MARKUP_EXTENSIONS = frozenset(
 )
 PYTHON_EXTENSIONS = frozenset({".py", ".pyi", ".pyw"})
 JS_TS_EXTENSIONS = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"})
+
+
+def normalize_path(file_path: str) -> str:
+    """Normalize file paths across platforms for fingerprinting and glob matching."""
+    cleaned = file_path.strip().replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned
+
+
+def compute_fingerprint(file_path: str, rule_id: str, line_content: str) -> str:
+    """Deterministic SHA-256 fingerprint for baseline suppression matching."""
+    canonical = f"{normalize_path(file_path)}|{rule_id.strip().upper()}|{line_content.strip()}"
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -42,6 +59,22 @@ class FindingDraft:
     line_content: str
     message: str
     suggestion: str
+    fingerprint: str = ""
+
+    def with_fingerprint(self) -> "FindingDraft":
+        if self.fingerprint:
+            return self
+        return FindingDraft(
+            rule_id=self.rule_id,
+            severity=self.severity,
+            category=self.category,
+            file_path=self.file_path,
+            line_number=self.line_number,
+            line_content=self.line_content,
+            message=self.message,
+            suggestion=self.suggestion,
+            fingerprint=compute_fingerprint(self.file_path, self.rule_id, self.line_content),
+        )
 
 
 def get_extension(file_path: str) -> str:
