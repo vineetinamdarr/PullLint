@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any
 
 from app.config import settings
@@ -14,6 +15,14 @@ _SEVERITY_RANK: dict[str, int] = {
     "warning": 1,
     "info": 2,
 }
+
+
+def _format_utc_iso(dt: datetime) -> str:
+    if dt.tzinfo is None:
+        aware = dt.replace(tzinfo=timezone.utc)
+    else:
+        aware = dt.astimezone(timezone.utc)
+    return aware.isoformat().replace("+00:00", "Z")
 
 
 def _sorted_findings(findings: list[ReviewFinding]) -> list[ReviewFinding]:
@@ -187,7 +196,7 @@ def export_json(review: Review) -> dict[str, Any]:
             "total_files": review.total_files,
             "total_additions": review.total_additions,
             "total_deletions": review.total_deletions,
-            "created_at": review.created_at.isoformat(),
+            "created_at": _format_utc_iso(review.created_at),
         },
         "summary": {
             "active_findings": active_count,

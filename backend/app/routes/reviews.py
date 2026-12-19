@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import timezone
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
@@ -47,6 +48,16 @@ def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _format_utc_iso(dt) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        aware = dt.replace(tzinfo=timezone.utc)
+    else:
+        aware = dt.astimezone(timezone.utc)
+    return aware.isoformat().replace("+00:00", "Z")
+
+
 def _serialize_job_event(job: ReviewJob) -> dict[str, object]:
     return {
         "id": job.id,
@@ -56,7 +67,7 @@ def _serialize_job_event(job: ReviewJob) -> dict[str, object]:
         "stage": job.stage,
         "review_id": job.review_id,
         "error_message": job.error_message,
-        "updated_at": job.updated_at.isoformat() if job.updated_at else None,
+        "updated_at": _format_utc_iso(job.updated_at),
     }
 
 

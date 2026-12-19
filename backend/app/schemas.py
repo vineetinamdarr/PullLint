@@ -1,7 +1,18 @@
-from datetime import datetime
-from typing import Literal
+from datetime import datetime, timezone
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
+
+
+def _serialize_utc(value: datetime) -> str:
+    if value.tzinfo is None:
+        aware = value.replace(tzinfo=timezone.utc)
+    else:
+        aware = value.astimezone(timezone.utc)
+    return aware.isoformat().replace("+00:00", "Z")
+
+
+UtcDatetime = Annotated[datetime, PlainSerializer(_serialize_utc, return_type=str)]
 
 SeverityType = Literal["critical", "warning", "info"]
 CategoryType = Literal["secrets", "security", "hygiene", "complexity"]
@@ -148,7 +159,7 @@ class ReviewSummarySchema(BaseModel):
     info_count: int
     policy_passed: bool = True
     fail_on_risk_score: int | None = None
-    created_at: datetime
+    created_at: UtcDatetime
 
 
 class ReviewDetailSchema(ReviewSummarySchema):
@@ -199,8 +210,8 @@ class ReviewJobSchema(BaseModel):
     review_id: int | None = None
     error_message: str | None = None
     delivery_id: str | None = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
 
 class AuditLogSchema(BaseModel):
@@ -212,7 +223,7 @@ class AuditLogSchema(BaseModel):
     resource_type: str
     resource_id: str
     details: str | None = None
-    created_at: datetime
+    created_at: UtcDatetime
 
 
 class WebhookResponse(BaseModel):
