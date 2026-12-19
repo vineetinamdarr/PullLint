@@ -1,72 +1,84 @@
 # PullLint
 
-**Automated PR & Static Code Review Dashboard.** PullLint ingests public GitHub Pull Requests or raw `git diff` payloads, runs a deterministic Python static-analysis engine strictly over **added lines**, computes a **0–100 PR Risk Score**, persists review history, and renders an interactive **Unified / Split** diff viewer with inline annotations.
+**Automated PR & Static Code Review Workbench.** PullLint analyzes public GitHub Pull Requests or raw `git diff` payloads using deterministic Python static-analysis rules, AST inspection, dependency-diff checks, and optional `.pulllint.yml` repository policies. It computes a **0–100 PR Risk Score**, supports **ETag-cached ingestion**, **async SSE jobs**, **HMAC-verified GitHub webhooks**, **baseline finding suppression**, **audit logs**, and **SARIF 2.1.0 / Markdown / JSON exports**.
 
 ## Screenshots
 
 > _Replace these placeholders with screenshots of your local run._
 
-- `docs/screenshots/workbench.png` — Empty state workbench (GitHub PR URL & Raw Diff input panel)
-- `docs/screenshots/diff-split.png` — Split diff viewer with inline finding callouts
-- `docs/screenshots/findings-list.png` — Filterable findings table linked to jump-to-line
+- `docs/screenshots/workbench.png` — Empty workbench (GitHub PR URL, Raw Diff, optional `.pulllint.yml`, live SSE toggle)
+- `docs/screenshots/diff-split.png` — Split diff viewer with inline finding callouts & Mute/Restore controls
+- `docs/screenshots/findings-list.png` — Filterable findings list, fingerprint chips, jump-to-line, and Audit Log drawer
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI["React + Vite + Tailwind\n(Sidebar, DiffViewer, FindingsList)"]
-    API["FastAPI (/api/v1)\nCORS · Validation · Async HTTP"]
-    GH["GitHub REST API\n(PR metadata + v3.diff)"]
+    UI["React + Vite + Tailwind\n(Sidebar · DiffViewer · FindingsList · AuditDrawer)"]
+    API["FastAPI (/api/v1)\nAuth Guard · Jobs · SSE · Webhooks"]
+    GH["GitHub REST API\n(ETag Cache + Paginated Files + .pulllint.yml)"]
     Parser["diff_parser.py\n(files · hunks · exact line nums)"]
-    Engine["rule_engine.py\n(SCR · SEC · HYG · CMP + Risk Score)"]
-    DB[("SQLite (local)\nor PostgreSQL (Docker)")]
+    Engine["rule_engine.py\n(SCR · SEC · HYG · CMP · AST · DEP + Policy)"]
+    Export["exporters.py\n(SARIF 2.1.0 · Markdown · JSON)"]
+    DB[("SQLite (local)\nor PostgreSQL (Docker)\nReviews · Jobs · Cache · Deliveries · Audit")]
 
-    UI -->|REST JSON| API
-    API -->|httpx + optional token| GH
+    UI -->|REST JSON + SSE| API
+    API -->|httpx + If-None-Match| GH
     API --> Parser --> Engine --> DB
-    DB --> API --> UI
+    DB --> Export --> UI
+    GH -->|HMAC Webhook| API
 ```
 
 ## Project Layout
 
 ```text
 pulllint/
+├── .github/workflows/ci.yml      # Backend (ruff + pytest), Frontend (tsc + build), Docker validation
 ├── backend/
 │   ├── app/
-│   │   ├── main.py               # FastAPI app, lifespan DB init, CORS, /health
-│   │   ├── config.py             # Pydantic BaseSettings
-│   │   ├── db.py                 # SQLAlchemy 2.x engine (SQLite FK pragma + Postgres)
-│   │   ├── models.py             # Review, ReviewFile, ReviewFinding ORM models
+│   │   ├── main.py               # FastAPI app, lifespan DB init/migrations, CORS, /health
+│   │   ├── config.py             # Pydantic BaseSettings (loads ../.env and .env)
+│   │   ├── auth.py               # Optional X-PullLint-Key guard (REQUIRE_AUTH)
+│   │   ├── db.py                 # SQLAlchemy 2.x engine + idempotent additive migrations
+│   │   ├── models.py             # Review, ReviewFile, ReviewFinding, GitHubCacheEntry, ReviewJob, WebhookDelivery, AuditLog
 │   │   ├── schemas.py            # Pydantic v2 request/response schemas
-│   │   ├── routes/reviews.py     # /api/v1 REST endpoints
+│   │   ├── routes/
+│   │   │   ├── reviews.py        # Sync reviews, jobs + SSE stream, suppress, export, audit
+│   │   │   └── webhooks.py       # HMAC-verified GitHub pull_request webhook ingestion
 │   │   └── services/
-│   │       ├── github_client.py  # URL validation + async GitHub API client
+│   │       ├── github_client.py  # URL parser, ETag cache, 406 paginated files, .pulllint.yml fetch
 │   │       ├── diff_parser.py    # Multi-file unified diff parser
-│   │       ├── rule_engine.py    # Runner + deterministic 0-100 Risk Score
-│   │       └── rules/            # secrets.py, security.py, hygiene.py, complexity.py
-│   ├── tests/                    # pytest + pytest-asyncio suite
+│   │       ├── policy.py         # .pulllint.yml loader & validator
+│   │       ├── jobs.py           # DB-backed async job pipeline & review persistence
+│   │       ├── audit.py          # Audit trail writer
+│   │       ├── exporters.py      # SARIF 2.1.0, Markdown PR comment, JSON exporters
+│   │       ├── rule_engine.py    # Runner, dedup, fingerprinting, deterministic risk score
+│   │       └── rules/            # secrets.py, security.py, hygiene.py, complexity.py, ast_checks.py, dependencies.py
+│   ├── tests/                    # 34 pytest + pytest-asyncio tests
 │   ├── requirements.txt
+│   ├── .dockerignore
 │   └── Dockerfile
 ├── frontend/
 │   ├── src/
-│   │   ├── api/client.ts         # Typed API client
+│   │   ├── api/client.ts         # Typed API client, X-PullLint-Key storage, fetch SSE reader, Blob exports
 │   │   ├── types/review.ts       # Shared TypeScript interfaces
 │   │   ├── data/sampleDiff.ts    # Built-in multi-file sample diff
 │   │   ├── utils/format.ts       # Severity, category, risk & date helpers
-│   │   ├── components/           # Sidebar, InputPanel, SummaryHeader, DiffViewer, FindingsList
+│   │   ├── components/           # Sidebar, InputPanel, SummaryHeader, DiffViewer, FindingsList, SuppressControl, AuditDrawer
 │   │   ├── App.tsx
 │   │   └── main.tsx
-│   ├── nginx.conf
+│   ├── nginx.conf                # SPA + /api/ & /health proxy (client_max_body_size 6m)
+│   ├── .dockerignore
 │   ├── package.json
 │   └── Dockerfile
-├── docker-compose.yml
+├── docker-compose.yml            # PostgreSQL 16 + backend + frontend
 ├── .env.example
 └── .gitignore
 ```
 
 ## Static Analysis Rules & Risk Scoring
 
-Rules execute **only on added (`+`) lines** so developers are never penalized for untouched legacy code or deletions.
+Rules execute **only on added (`+`) lines** so developers are never penalized for untouched legacy code or deletions. Every finding receives a deterministic SHA-256 `fingerprint` (`file_path | rule_id | trimmed line`) for baseline suppression.
 
 | Rule ID | Category | Severity | What It Detects |
 | --- | --- | --- | --- |
@@ -91,71 +103,135 @@ Rules execute **only on added (`+`) lines** so developers are never penalized fo
 | `CMP002` | Complexity | `info` | Lines exceeding 120 characters (excluding URL-only lines) |
 | `CMP003` | Complexity | `warning` | Oversized hunk (> 50 added lines) |
 | `CMP004` | Complexity | `warning` | Oversized added function (> 50 added lines) |
+| `AST001` | Complexity | `warning` | Python AST cyclomatic complexity `> 10` or nesting depth `> 4` |
+| `AST002` | Hygiene | `warning` | Mutable default arguments (`def f(x=[])`, `{}`, `set()`) |
+| `AST003` | Security | `critical` | Dangerous AST call chains (`__import__`, `builtins.*`, multi-line `subprocess(..., shell=True)`) |
+| `AST004` | Hygiene | `warning` | Empty/silent `except` blocks (`pass` / `...`) |
+| `DEP001` | Hygiene | `warning` | Unpinned dependencies in `requirements*.txt`, `pyproject.toml`, `package.json` |
+| `DEP002` | Security | `warning`/`critical` | Direct URL/VCS installs (`critical` for plain `http://`) |
+| `DEP003` | Hygiene | `info` | `package.json` modified without a corresponding lockfile update |
 
 **Risk Score Formula (0–100):**
-- Start at `0`
+- Start at `0` (recalculated from **active, non-suppressed** findings)
 - `critical`: `+25` each · `warning`: `+8` each · `info`: `+2` each
-- Large diff bonus (non-cumulative): `+5` if additions > `300`, `+10` if additions > `800`
+- Large diff bonus (non-cumulative): `+5` if additions `> 300`, `+10` if additions `> 800`
 - Cap at `100`
 - Rating: `0–24 Low` · `25–59 Medium` · `60–100 High`
 
+## Repository Policy (`.pulllint.yml`)
+
+GitHub PR reviews automatically load `.pulllint.yml` from the PR's **base branch/SHA** (so PRs cannot silently weaken their own rules). Raw diff reviews accept optional `policy_yaml` directly in the request body or UI editor.
+
+```yaml
+ignore_paths:
+  - "tests/**"
+  - "*.lock"
+
+severity_overrides:
+  HYG001: info
+  DEP001: info
+
+disabled_rules:
+  - CMP002
+
+allowlist_patterns:
+  - "SAFE_EVAL_FIXTURE"
+
+# Fails policy_passed when risk_score >= threshold
+fail_on_risk_score: 60
+```
+
 ## API Endpoints
+
+When `REQUIRE_AUTH=true`, all `/api/v1/*` routes except `POST /api/v1/webhooks/github` require `X-PullLint-Key: <API_KEY>`. `GET /health` always stays public.
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/health` | Service health check |
-| `POST` | `/api/v1/reviews/github` | Fetch a GitHub PR URL, analyze, persist, and return full review |
-| `POST` | `/api/v1/reviews/diff` | Analyze a pasted unified diff payload and persist |
-| `GET` | `/api/v1/reviews` | List saved reviews (newest first; supports `?search=` and `?min_risk=`) |
-| `GET` | `/api/v1/reviews/{id}` | Full review with parsed files, hunks, and findings |
-| `DELETE` | `/api/v1/reviews/{id}` | Delete a saved review (cascades files & findings) |
+| `POST` | `/api/v1/reviews/github` | Sync: fetch PR (ETag cached + `.pulllint.yml`), analyze, persist |
+| `POST` | `/api/v1/reviews/diff` | Sync: analyze raw diff (`title`, `diff_text`, optional `policy_yaml`) |
+| `POST` | `/api/v1/reviews/jobs` | Async (`202`): enqueue background review job |
+| `GET` | `/api/v1/reviews/jobs/{job_id}` | Poll job status (`queued` / `running` / `completed` / `failed`), `progress`, `stage` |
+| `GET` | `/api/v1/reviews/jobs/{job_id}/stream` | Server-Sent Events (`text/event-stream`) live progress stream |
+| `GET` | `/api/v1/reviews` | List saved reviews (newest first; `?search=` and `?min_risk=`) |
+| `GET` | `/api/v1/reviews/{id}` | Full review with files, hunks, findings, fingerprints & policy status |
+| `DELETE` | `/api/v1/reviews/{id}` | Delete a review (cascades files & findings) |
+| `PATCH` | `/api/v1/findings/{id}/suppress` | Mute/unmute a finding (`is_suppressed`, `suppression_reason`) & recalculate risk |
+| `GET` | `/api/v1/reviews/{id}/export?format=` | Export report (`sarif`, `markdown`, or `json`) |
+| `POST` | `/api/v1/webhooks/github` | HMAC-SHA256 verified GitHub `pull_request` webhook (`X-GitHub-Delivery` idempotent) |
+| `GET` | `/api/v1/audit` | List recent audit events (`review.*`, `finding.*`, `job.*`, `webhook.*`) |
 
 ### cURL Examples
 
 ```bash
-# Health check
-curl http://localhost:8000/health
-
-# Analyze a public GitHub Pull Request
-curl -X POST http://localhost:8000/api/v1/reviews/github \
-  -H "Content-Type: application/json" \
-  -d '{"pr_url": "https://github.com/octocat/Hello-World/pull/1"}'
-
-# Analyze a raw unified diff
-curl -X POST http://localhost:8000/api/v1/reviews/diff \
+# Enqueue an async raw-diff review job
+curl -X POST http://localhost:8000/api/v1/reviews/jobs \
   -H "Content-Type: application/json" \
   -d '{
-    "title": "Quick security check",
-    "diff_text": "diff --git a/app.py b/app.py\n--- /dev/null\n+++ b/app.py\n@@ -0,0 +1,2 @@\n+def run(x):\n+    return eval(x)\n"
+    "source_type": "diff",
+    "title": "Security check",
+    "diff_text": "diff --git a/app.py b/app.py\n--- /dev/null\n+++ b/app.py\n@@ -0,0 +1,2 @@\n+def f(items=[]):\n+    return eval(items[0])\n",
+    "policy_yaml": "fail_on_risk_score: 30\n"
   }'
 
-# Filter history by keyword and minimum risk score
-curl "http://localhost:8000/api/v1/reviews?search=security&min_risk=25"
+# Stream SSE progress events for a job
+curl -N http://localhost:8000/api/v1/reviews/jobs/<job_id>/stream
 
-# Fetch or delete a review by ID
-curl http://localhost:8000/api/v1/reviews/1
-curl -X DELETE http://localhost:8000/api/v1/reviews/1
+# Suppress a finding with a reason (recalculates review risk & policy status)
+curl -X PATCH http://localhost:8000/api/v1/findings/1/suppress \
+  -H "Content-Type: application/json" \
+  -d '{"is_suppressed": true, "suppression_reason": "Reviewed false positive"}'
+
+# Export SARIF 2.1.0 for GitHub Code Scanning (or markdown / json)
+curl "http://localhost:8000/api/v1/reviews/1/export?format=sarif" -o pulllint.sarif.json
+curl "http://localhost:8000/api/v1/reviews/1/export?format=markdown"
+curl "http://localhost:8000/api/v1/reviews/1/export?format=json"
+
+# Inspect audit log (include -H "X-PullLint-Key: $API_KEY" if REQUIRE_AUTH=true)
+curl http://localhost:8000/api/v1/audit
 ```
 
-## Quick Start (Local Development)
+### GitHub Code Scanning (SARIF 2.1.0)
 
-Zero-config SQLite works out of the box—no database server required.
+Exports from `?format=sarif` conform to **SARIF 2.1.0** with `driver.rules`, `partialFingerprints["pulllint/v1"]`, and native `suppressions` entries for muted findings, ready to upload with `github/codeql-action/upload-sarif@v3`.
+
+### GitHub Webhooks
+
+Configure a repository webhook pointing to `POST /api/v1/webhooks/github` (`application/json`) with the same secret set in `GITHUB_WEBHOOK_SECRET`:
+- Verifies `X-Hub-Signature-256` using HMAC-SHA256 (`401` on invalid/missing signature, `503` if secret unconfigured).
+- Responds `200 pong` to `ping`, ignores unsupported events/actions (`202`), and enqueues a review job for `pull_request` actions `opened`, `synchronize`, and `reopened`.
+- Deduplicates replays via `X-GitHub-Delivery` (`webhook_deliveries` table), returning `200 duplicate` without creating extra jobs.
+
+## Environment Variables
+
+Copy `.env.example` to `.env` at the repo root (both Docker Compose and local `uvicorn` from `backend/` read it automatically).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | `sqlite:///./pulllint.db` | SQLite (zero-config local) or PostgreSQL (`postgresql+psycopg://...`) |
+| `GITHUB_TOKEN` | _(empty)_ | Optional PAT for private repos or higher GitHub API rate limits |
+| `GITHUB_API_BASE_URL` | `https://api.github.com` | Override for GitHub Enterprise Server |
+| `GITHUB_TIMEOUT_SECONDS` | `20.0` | Upstream GitHub API timeout |
+| `GITHUB_CACHE_TTL_SECONDS` | `300` | TTL before conditional `If-None-Match` (`ETag`) revalidation |
+| `GITHUB_WEBHOOK_SECRET` | _(empty)_ | HMAC-SHA256 secret for `POST /api/v1/webhooks/github` |
+| `REQUIRE_AUTH` | `false` | Enforce `X-PullLint-Key` on `/api/v1/*` routes |
+| `API_KEY` | _(empty)_ | Expected key value when `REQUIRE_AUTH=true` |
+| `MAX_DIFF_SIZE_BYTES` | `5242880` | Max diff payload size (5 MB; Nginx allows `6m` for JSON overhead) |
+| `CORS_ORIGINS` | `localhost:5173,3000` | Comma-separated or JSON array of allowed origins |
+| `VITE_API_BASE_URL` | _(empty)_ | Leave empty to use Vite/Nginx `/api` proxies |
+
+## Quick Start (Local Development)
 
 ### 1. Backend
 
 ```bash
 cd backend
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS / Linux:
-# source .venv/bin/activate
-
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS / Linux:      source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
-
-Interactive OpenAPI docs: `http://localhost:8000/docs`
 
 ### 2. Frontend
 
@@ -165,15 +241,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. The Vite dev server proxies `/api` and `/health` to `http://127.0.0.1:8000`, so requests work with zero CORS configuration. Click **Load Sample Diff** → **Analyze Diff** to test every rule category immediately.
-
-### Optional Environment Variables
-
-Copy `.env.example` to `.env` if you want to set:
-- `GITHUB_TOKEN` — higher GitHub API rate limits or private repository access
-- `DATABASE_URL` — switch from SQLite to PostgreSQL (`postgresql+psycopg://...`)
-- `CORS_ORIGINS` — customize allowed origins
-- `VITE_API_BASE_URL` — set only if serving the frontend from a different origin without a proxy
+Open `http://localhost:5173` (proxied seamlessly to `http://127.0.0.1:8000`). Click **Load Sample Diff** → **Analyze Diff** to watch the live SSE job pipeline and inspect inline findings.
 
 ## Run with Docker Compose (PostgreSQL)
 
@@ -182,18 +250,19 @@ cp .env.example .env
 docker compose up --build
 ```
 
-- Dashboard: `http://localhost:3000` (Nginx proxies `/api/` and `/health` to the backend container)
-- Backend API: `http://localhost:8000`
-- PostgreSQL 16: persisted in the `postgres_data` volume
+- Dashboard: `http://localhost:3000` (Nginx proxies `/api/` and `/health` with `client_max_body_size 6m`)
+- Backend API: `http://localhost:8000` (`http://localhost:8000/docs`)
+- PostgreSQL 16: persisted in `postgres_data`
 
-## Running Tests & Production Build
+## Testing & Build Verification
 
 ```bash
-# Backend tests (from repo root)
-backend/.venv/Scripts/python.exe -m pytest backend/tests -v   # Windows
-# backend/.venv/bin/python -m pytest backend/tests -v       # macOS / Linux
+# Backend syntax & tests (from repo root)
+backend/.venv/Scripts/python.exe -m compileall -q backend/app backend/tests
+backend/.venv/Scripts/python.exe -m pytest backend/tests -v
 
 # Frontend type-check & production build
 cd frontend
+npx tsc --noEmit
 npm run build
 ```
