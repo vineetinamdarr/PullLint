@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.db import init_db
 from app.routes.reviews import router as reviews_router
+from app.routes.webhooks import router as webhooks_router
 from app.schemas import HealthResponse
 
 
@@ -42,3 +43,4 @@ def health_check() -> HealthResponse:
 
 
 app.include_router(reviews_router)
+app.include_router(webhooks_router)

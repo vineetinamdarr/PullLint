@@ -42,6 +42,10 @@ class Review(Base):
     warning_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     info_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
+    policy_yaml: Mapped[str | None] = mapped_column(Text, nullable=True)
+    policy_passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    fail_on_risk_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -113,5 +117,99 @@ class ReviewFinding(Base):
     message: Mapped[str] = mapped_column(Text, nullable=False)
     suggestion: Mapped[str] = mapped_column(Text, nullable=False)
 
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, default="", index=True)
+    is_suppressed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    suppression_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     review: Mapped["Review"] = relationship(back_populates="findings")
     file: Mapped["ReviewFile | None"] = relationship(back_populates="findings")
+
+
+class GitHubCacheEntry(Base):
+    """Persistent conditional HTTP cache entry (ETag + body) for GitHub API responses."""
+
+    __tablename__ = "github_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    cache_key: Mapped[str] = mapped_column(String(500), nullable=False, unique=True, index=True)
+    etag: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    body_text: Mapped[str] = mapped_column(Text, nullable=False)
+    content_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+
+
+class ReviewJob(Base):
+    """Background analysis job tracking async PR or diff ingestion progress."""
+
+    __tablename__ = "review_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    source_type: Mapped[str] = mapped_column(String(20), nullable=False)  # "github" | "diff"
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", index=True)
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    stage: Mapped[str] = mapped_column(String(80), nullable=False, default="queued")
+
+    pr_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    diff_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    policy_yaml: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor: Mapped[str] = mapped_column(String(120), nullable=False, default="anonymous")
+
+    review_id: Mapped[int | None] = mapped_column(
+        ForeignKey("reviews.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    delivery_id: Mapped[str | None] = mapped_column(String(120), nullable=True, unique=True, index=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        index=True,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+
+
+class WebhookDelivery(Base):
+    """Durable idempotency record for GitHub webhook X-GitHub-Delivery keys."""
+
+    __tablename__ = "webhook_deliveries"
+
+    delivery_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    event: Mapped[str] = mapped_column(String(60), nullable=False)
+    action: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+
+
+class AuditLog(Base):
+    """Audit trail entry for review creation, suppression, deletion, and webhooks."""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    action: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    actor: Mapped[str] = mapped_column(String(120), nullable=False, default="anonymous")
+    resource_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    resource_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        index=True,
+    )

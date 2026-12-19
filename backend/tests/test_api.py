@@ -121,6 +121,8 @@ def test_diff_validation_errors(client, monkeypatch) -> None:
 
 def test_github_review_endpoint_mocked(client, monkeypatch) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/repos/acme/pulllint/contents/.pulllint.yml":
+            return httpx.Response(404, json={"message": "Not Found"})
         assert request.url.path == "/repos/acme/pulllint/pulls/42"
         accept = request.headers.get("accept", "")
         if "v3.diff" in accept:
@@ -141,8 +143,8 @@ def test_github_review_endpoint_mocked(client, monkeypatch) -> None:
     transport = httpx.MockTransport(handler)
     original_fetch = reviews_route.fetch_pull_request
 
-    async def mocked_fetch(pr_url: str):
-        return await original_fetch(pr_url, token="test-token", transport=transport)
+    async def mocked_fetch(pr_url: str, **kwargs):
+        return await original_fetch(pr_url, token="test-token", transport=transport, **kwargs)
 
     monkeypatch.setattr(reviews_route, "fetch_pull_request", mocked_fetch)
 
@@ -176,7 +178,7 @@ def test_github_review_error_mapping(client, monkeypatch) -> None:
     )
     assert resp.status_code == 400
 
-    async def raise_not_found(_url: str):
+    async def raise_not_found(_url: str, **_kwargs):
         raise GitHubNotFoundError("PR not found")
 
     monkeypatch.setattr(reviews_route, "fetch_pull_request", raise_not_found)
@@ -188,7 +190,7 @@ def test_github_review_error_mapping(client, monkeypatch) -> None:
         == 404
     )
 
-    async def raise_rate_limit(_url: str):
+    async def raise_rate_limit(_url: str, **_kwargs):
         raise GitHubRateLimitError("Rate limited")
 
     monkeypatch.setattr(reviews_route, "fetch_pull_request", raise_rate_limit)
