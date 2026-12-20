@@ -29,6 +29,7 @@ import {
 import { AuditDrawer } from "./components/AuditDrawer";
 import { CipherReveal } from "./components/CipherReveal";
 import { DiffViewer } from "./components/DiffViewer";
+import { FallingRays } from "./components/FallingRays";
 import { FindingsList } from "./components/FindingsList";
 import { GlitchText } from "./components/GlitchText";
 import { InputPanel } from "./components/InputPanel";
@@ -447,7 +448,16 @@ export default function App() {
     : 0;
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+    <div className="relative min-h-screen bg-[#05070a] text-ink">
+      <FallingRays
+        rayWidth={0.0065}
+        motionBlur={0.4}
+        stagger={0.125}
+        color1="#0068ff"
+        color2="#00ffba"
+        className="fixed inset-0 z-0 opacity-75"
+      />
+      <div className="relative z-10 flex min-h-screen flex-col">
       {/* Top header bar */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-surface/95 px-4 backdrop-blur-sm">
         <div className="flex items-center gap-3">
@@ -895,6 +905,7 @@ export default function App() {
         onClose={() => setShowAuditDrawer(false)}
         onAuthError={() => setAuthRequiredAlert(true)}
       />
+      </div>
     </div>
   );
 }
