@@ -10,7 +10,7 @@ const smoothstep = (edge0, edge1, value) => {
 };
 
 const registry = new Set();
-const field = { pointer: null, owner: null };
+const field = { pointer: null, owner: null, touchPointerId: null };
 let detach = null;
 
 const reach = (rect, pointer) => {
@@ -51,20 +51,34 @@ const arbitrate = () => {
 
 const attach = () => {
   const onPointerMove = event => {
-    if (event.pointerType === 'touch') return;
+    if (event.pointerType === 'touch' && field.touchPointerId !== event.pointerId) return;
     field.pointer = { x: event.clientX, y: event.clientY };
     arbitrate();
   };
-  const onLeave = () => {
+  const onTouchRelease = event => {
+    if (event.pointerType !== 'touch' && field.touchPointerId !== event.pointerId) return;
+    if (field.touchPointerId !== null && event.pointerId !== field.touchPointerId) return;
+    field.touchPointerId = null;
     field.pointer = null;
+    for (const entry of registry) entry.touchPressed = false;
+    arbitrate();
+  };
+  const onLeave = () => {
+    field.touchPointerId = null;
+    field.pointer = null;
+    for (const entry of registry) entry.touchPressed = false;
     arbitrate();
   };
   window.addEventListener('pointermove', onPointerMove, { passive: true });
+  window.addEventListener('pointerup', onTouchRelease, { passive: true });
+  window.addEventListener('pointercancel', onTouchRelease, { passive: true });
   window.addEventListener('scroll', arbitrate, { passive: true, capture: true });
   document.documentElement.addEventListener('pointerleave', onLeave);
   window.addEventListener('blur', onLeave);
   return () => {
     window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onTouchRelease);
+    window.removeEventListener('pointercancel', onTouchRelease);
     window.removeEventListener('scroll', arbitrate, { capture: true });
     document.documentElement.removeEventListener('pointerleave', onLeave);
     window.removeEventListener('blur', onLeave);
@@ -157,7 +171,7 @@ const Magnet = ({
       target.y = y;
       target.tiltX = -ny * s.tilt * pull;
       target.tiltY = nx * s.tilt * pull;
-      target.scale = 1 + (s.scale - 1) * pull;
+      target.scale = entry.touchPressed ? 0.94 : 1 + (s.scale - 1) * pull;
       return { target, engaged: true };
     };
 
@@ -198,17 +212,36 @@ const Magnet = ({
       if (!raf) raf = requestAnimationFrame(frame);
     }
 
-    const entry = { wrapper, settings: settingsRef, reduce, wake, active: false };
+    const entry = { wrapper, settings: settingsRef, reduce, wake, active: false, touchPressed: false };
     registry.add(entry);
     if (!detach) detach = attach();
+
+    const onPointerDown = event => {
+      if (event.pointerType !== 'touch') return;
+      const s = settingsRef.current;
+      if (s.disabled || reduce) return;
+      field.touchPointerId = event.pointerId;
+      field.pointer = { x: event.clientX, y: event.clientY };
+      entry.touchPressed = true;
+      arbitrate();
+      wake();
+    };
+    wrapper.addEventListener('pointerdown', onPointerDown, { passive: true });
+
     wakeRef.current = () => {
       arbitrate();
       wake();
     };
 
     return () => {
+      wrapper.removeEventListener('pointerdown', onPointerDown);
       cancelAnimationFrame(raf);
       wakeRef.current = null;
+      if (entry.touchPressed) {
+        entry.touchPressed = false;
+        field.touchPointerId = null;
+        field.pointer = null;
+      }
       registry.delete(entry);
       if (field.owner === entry) field.owner = null;
       if (!registry.size && detach) {
