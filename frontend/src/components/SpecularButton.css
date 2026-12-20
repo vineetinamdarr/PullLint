@@ -1,0 +1,105 @@
+.specular-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  border: 0;
+  border-radius: var(--sb-radius, 18px);
+  background: color-mix(in srgb, var(--sb-tint, #ffffff) calc(var(--sb-tint-opacity, 0.04) * 100%), transparent);
+  backdrop-filter: blur(var(--sb-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--sb-blur, 0px));
+  color: var(--sb-text-color, #f5f5f5);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: visible;
+  isolation: isolate;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.specular-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.specular-button:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+.specular-button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.specular-button:focus-visible {
+  outline: 2px solid rgba(0, 255, 186, 0.65);
+  outline-offset: 2px;
+}
+
+.specular-button--sm {
+  padding: 7px 14px;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+}
+
+.specular-button--md {
+  padding: 9px 18px;
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  font-weight: 600;
+}
+
+.specular-button--lg {
+  padding: 12px 24px;
+  font-size: 0.9375rem;
+  line-height: 1.25;
+}
+
+/* Matches PAD = 24 in SpecularButton.jsx so the rim glow bleeds cleanly outside the button */
+.specular-button__light {
+  position: absolute;
+  inset: -24px;
+  width: calc(100% + 48px);
+  height: calc(100% + 48px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.specular-button__label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+/* Compact PullLint toolbar overrides */
+.specular-button--toolbar {
+  padding: 7px 14px;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+}
+
+.specular-button--toolbar-active {
+  background: color-mix(in srgb, #00ffba 10%, rgba(20, 25, 33, 0.72));
+}
+
+.specular-button--primary {
+  padding: 9px 18px;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .specular-button {
+    transition: none;
+  }
+  .specular-button:hover:not(:disabled),
+  .specular-button:active:not(:disabled) {
+    transform: none;
+  }
+}
