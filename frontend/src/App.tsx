@@ -27,10 +27,13 @@ import {
   suppressFinding,
 } from "./api/client";
 import { AuditDrawer } from "./components/AuditDrawer";
+import { CipherReveal } from "./components/CipherReveal";
 import { DiffViewer } from "./components/DiffViewer";
 import { FindingsList } from "./components/FindingsList";
+import { GlitchText } from "./components/GlitchText";
 import { InputPanel } from "./components/InputPanel";
 import { Sidebar } from "./components/Sidebar";
+import StrokeText from "./components/StrokeText";
 import { SummaryHeader } from "./components/SummaryHeader";
 import type {
   JumpTarget,
@@ -707,13 +710,13 @@ export default function App() {
             <div className="bg-engineering-grid min-h-[calc(100vh-3.5rem)]">
               <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-14">
                 <div className="animate-fade-up max-w-2xl">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] font-medium text-emerald-300">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    AST + policy static analysis · FastAPI + SSE
+                  <div className="group inline-flex max-w-full items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[10px] font-medium text-emerald-300 transition-colors hover:border-emerald-400/50 sm:text-[11px]">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    <GlitchText text="AST + policy static analysis · FastAPI + SSE" />
                   </div>
 
                   <h1 className="mt-4 font-display text-3xl font-bold leading-[1.08] tracking-tight text-ink sm:text-4xl lg:text-[44px]">
-                    Inspect PR risk before code lands on main.
+                    <CipherReveal text="Inspect PR risk before code lands on main." />
                   </h1>
 
                   <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
@@ -747,10 +750,22 @@ export default function App() {
                       <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
                         {spec.label}
                       </div>
-                      <div className="mt-1 font-display text-sm font-semibold text-ink">
-                        {spec.value}
+                      <div className="mt-1.5 flex items-center justify-start">
+                        <StrokeText
+                          text={spec.value}
+                          fontSize={26}
+                          fontWeight={700}
+                          letterSpacing={-0.5}
+                          strokeColor="#34d399"
+                          fillColor="#e6ebf2"
+                          strokeWidth={1.2}
+                          fillMode="wipe"
+                          trigger="mount"
+                          hoverRedraw={true}
+                          className="spec-stroke-text"
+                        />
                       </div>
-                      <div className="mt-0.5 font-mono text-[11px] text-ink-muted">
+                      <div className="mt-1 font-mono text-[11px] text-ink-muted">
                         {spec.detail}
                       </div>
                     </div>

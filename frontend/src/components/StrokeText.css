@@ -1,0 +1,22 @@
+.stroke-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  cursor: default;
+}
+
+.stroke-text__svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stroke-text__svg {
+    overflow: visible;
+  }
+}
