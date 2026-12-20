@@ -673,21 +673,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Floating left-edge reopen pill when desktop History is collapsed */}
-        {!historyOpen && (
-          <button
-            type="button"
-            onClick={toggleHistory}
-            aria-expanded={false}
-            aria-controls="pulllint-history-sidebar"
-            title="Open History sidebar (Ctrl/Cmd + B)"
-            className="hover-lift fixed bottom-5 left-4 z-20 hidden items-center gap-1.5 rounded-full border border-line-strong bg-surface/90 px-3 py-1.5 text-xs font-medium text-ink shadow-panel backdrop-blur-sm hover:border-emerald-500/45 hover:text-emerald-300 lg:inline-flex"
-          >
-            <PanelLeftOpen className="h-3.5 w-3.5 text-emerald-400" />
-            <span>History ({reviews.length})</span>
-          </button>
-        )}
-
         {/* Mobile Sidebar Drawer */}
         {mobileSidebarOpen && (
           <div className="fixed inset-0 z-40 flex lg:hidden">
