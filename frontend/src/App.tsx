@@ -5,7 +5,8 @@ import {
   KeyRound,
   ListChecks,
   Loader2,
-  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   ScrollText,
   ShieldCheck,
@@ -46,6 +47,32 @@ import type {
 } from "./types/review";
 
 type ActiveTab = "diff" | "findings";
+
+const HISTORY_OPEN_STORAGE_KEY = "pulllint:history-open";
+const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)";
+
+function readDesktopHistoryPreference(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const stored = window.localStorage.getItem(HISTORY_OPEN_STORAGE_KEY);
+    if (stored === "true") return true;
+    if (stored === "false") return false;
+  } catch {
+    // Ignore storage access errors.
+  }
+  return true;
+}
+
+function readInitialIsDesktop(): boolean {
+  if (typeof window === "undefined") return true;
+  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
 
 function BrandMark() {
   return (
@@ -117,6 +144,10 @@ export default function App() {
   const [hasApiKey, setHasApiKey] = useState(() => Boolean(getStoredApiKey()));
   const [authRequiredAlert, setAuthRequiredAlert] = useState(false);
 
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => readInitialIsDesktop());
+  const [historyOpen, setHistoryOpen] = useState<boolean>(() =>
+    readInitialIsDesktop() ? readDesktopHistoryPreference() : false
+  );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
 
@@ -219,6 +250,37 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [search, minRisk, fetchReviewsList, loadReviewDetail]);
 
+  const toggleHistory = useCallback(() => {
+    if (window.matchMedia(DESKTOP_MEDIA_QUERY).matches) {
+      setHistoryOpen((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem(HISTORY_OPEN_STORAGE_KEY, String(next));
+        } catch {
+          // Ignore storage access errors.
+        }
+        return next;
+      });
+    } else {
+      setMobileSidebarOpen((prev) => !prev);
+    }
+  }, []);
+
+  useEffect(() => {
+    const mql = window.matchMedia(DESKTOP_MEDIA_QUERY);
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsDesktop(event.matches);
+      if (event.matches) {
+        setMobileSidebarOpen(false);
+        setHistoryOpen(readDesktopHistoryPreference());
+      } else {
+        setHistoryOpen(false);
+      }
+    };
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -226,11 +288,23 @@ export default function App() {
         setShowAuditDrawer(false);
         setShowKeyModal(false);
         setMobileSidebarOpen(false);
+        return;
+      }
+
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "b" &&
+        !isEditableElement(event.target)
+      ) {
+        event.preventDefault();
+        toggleHistory();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [toggleHistory]);
 
   const handleReviewCreated = useCallback(
     async (created: ReviewDetail) => {
@@ -460,16 +534,7 @@ export default function App() {
       <div className="relative z-10 flex min-h-screen flex-col">
       {/* Top header bar */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-surface/95 px-4 backdrop-blur-sm">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setMobileSidebarOpen(true)}
-            aria-label="Open review history"
-            className="rounded-md border border-line bg-surface-elevated p-1.5 text-ink-muted hover:text-ink lg:hidden"
-          >
-            <Menu className="h-4 w-4" />
-          </button>
-
+        <div className="flex items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             onClick={() => {
@@ -488,6 +553,29 @@ export default function App() {
                 AST & Policy Workbench
               </span>
             </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleHistory}
+            aria-expanded={isDesktop ? historyOpen : mobileSidebarOpen}
+            aria-controls="pulllint-history-sidebar"
+            title="Toggle History sidebar (Ctrl/Cmd + B)"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              (isDesktop ? historyOpen : mobileSidebarOpen)
+                ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
+                : "border-line bg-canvas text-ink-muted hover:border-line-strong hover:text-ink"
+            }`}
+          >
+            {(isDesktop ? historyOpen : mobileSidebarOpen) ? (
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            ) : (
+              <PanelLeftOpen className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">History</span>
+            <span className="tabular-nums rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+              {reviews.length}
+            </span>
           </button>
         </div>
 
@@ -558,9 +646,17 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* Desktop Sidebar */}
-        <div className="hidden w-[290px] shrink-0 lg:block">
-          <div className="sticky top-14 h-[calc(100vh-3.5rem)]">
+        {/* Desktop Collapsible Sidebar */}
+        <div
+          id="pulllint-history-sidebar"
+          aria-hidden={!historyOpen}
+          className={`hidden shrink-0 overflow-hidden transition-[width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none lg:block ${
+            historyOpen
+              ? "w-[290px] opacity-100"
+              : "pointer-events-none invisible w-0 opacity-0"
+          }`}
+        >
+          <div className="sticky top-14 h-[calc(100vh-3.5rem)] w-[290px]">
             <Sidebar
               reviews={reviews}
               activeReviewId={activeReview?.id ?? null}
@@ -576,6 +672,21 @@ export default function App() {
             />
           </div>
         </div>
+
+        {/* Floating left-edge reopen pill when desktop History is collapsed */}
+        {!historyOpen && (
+          <button
+            type="button"
+            onClick={toggleHistory}
+            aria-expanded={false}
+            aria-controls="pulllint-history-sidebar"
+            title="Open History sidebar (Ctrl/Cmd + B)"
+            className="hover-lift fixed bottom-5 left-4 z-20 hidden items-center gap-1.5 rounded-full border border-line-strong bg-surface/90 px-3 py-1.5 text-xs font-medium text-ink shadow-panel backdrop-blur-sm hover:border-emerald-500/45 hover:text-emerald-300 lg:inline-flex"
+          >
+            <PanelLeftOpen className="h-3.5 w-3.5 text-emerald-400" />
+            <span>History ({reviews.length})</span>
+          </button>
+        )}
 
         {/* Mobile Sidebar Drawer */}
         {mobileSidebarOpen && (
