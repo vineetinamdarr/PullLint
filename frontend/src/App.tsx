@@ -34,6 +34,7 @@ import { FallingRays } from "./components/FallingRays";
 import { FindingsList } from "./components/FindingsList";
 import { GlitchText } from "./components/GlitchText";
 import { InputPanel } from "./components/InputPanel";
+import Magnet from "./components/Magnet";
 import { Sidebar } from "./components/Sidebar";
 import StrokeText from "./components/StrokeText";
 import { SummaryHeader } from "./components/SummaryHeader";
@@ -555,28 +556,30 @@ export default function App() {
             </div>
           </button>
 
-          <button
-            type="button"
-            onClick={toggleHistory}
-            aria-expanded={isDesktop ? historyOpen : mobileSidebarOpen}
-            aria-controls="pulllint-history-sidebar"
-            title="Toggle History sidebar (Ctrl/Cmd + B)"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              (isDesktop ? historyOpen : mobileSidebarOpen)
-                ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
-                : "border-line bg-canvas text-ink-muted hover:border-line-strong hover:text-ink"
-            }`}
-          >
-            {(isDesktop ? historyOpen : mobileSidebarOpen) ? (
-              <PanelLeftClose className="h-3.5 w-3.5" />
-            ) : (
-              <PanelLeftOpen className="h-3.5 w-3.5" />
-            )}
-            <span className="hidden sm:inline">History</span>
-            <span className="tabular-nums rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-              {reviews.length}
-            </span>
-          </button>
+          <Magnet magnetStrength={2} padding={100} wrapperClassName="inline-flex align-middle">
+            <button
+              type="button"
+              onClick={toggleHistory}
+              aria-expanded={isDesktop ? historyOpen : mobileSidebarOpen}
+              aria-controls="pulllint-history-sidebar"
+              title="Toggle History sidebar (Ctrl/Cmd + B)"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                (isDesktop ? historyOpen : mobileSidebarOpen)
+                  ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
+                  : "border-line bg-canvas text-ink-muted hover:border-line-strong hover:text-ink"
+              }`}
+            >
+              {(isDesktop ? historyOpen : mobileSidebarOpen) ? (
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              ) : (
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">History</span>
+              <span className="tabular-nums rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                {reviews.length}
+              </span>
+            </button>
+          </Magnet>
         </div>
 
         <div className="flex items-center gap-2">
