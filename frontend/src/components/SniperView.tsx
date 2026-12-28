@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  ArrowRight,
   BookmarkCheck,
   BookmarkPlus,
   Check,
@@ -36,6 +37,7 @@ import type {
   GSoCFitLabel,
   RepoMetrics,
   SniperIssue,
+  SniperIssuesResponse,
   TrackedIssueStatus,
   Watchlist,
 } from "../types/review";
@@ -50,6 +52,7 @@ interface SniperViewProps {
   isAuthenticated: boolean;
   authLoading: boolean;
   onLoginWithGitHub: () => void;
+  onCheckDiff: () => void;
 }
 
 type FitFilter = "all" | "high" | "moderate" | "low";
@@ -60,24 +63,63 @@ const FIT_BADGE_META: Record<
   { badgeClass: string; barClass: string; dialColor: string; trackColor: string }
 > = {
   "High Fit": {
-    badgeClass: "border-emerald-500/35 bg-emerald-500/12 text-emerald-300",
-    barClass: "bg-emerald-400",
-    dialColor: "#10b981",
-    trackColor: "rgba(16, 185, 129, 0.16)",
+    badgeClass: "border-[#3DDC97]/35 bg-[#3DDC97]/12 text-[#3DDC97]",
+    barClass: "bg-[#3DDC97]",
+    dialColor: "#3DDC97",
+    trackColor: "rgba(61, 220, 151, 0.18)",
   },
   Moderate: {
-    badgeClass: "border-amber-500/35 bg-amber-500/12 text-amber-300",
-    barClass: "bg-amber-400",
-    dialColor: "#f59e0b",
-    trackColor: "rgba(245, 158, 11, 0.16)",
+    badgeClass: "border-[#F2B84B]/35 bg-[#F2B84B]/12 text-[#F2B84B]",
+    barClass: "bg-[#F2B84B]",
+    dialColor: "#F2B84B",
+    trackColor: "rgba(242, 184, 75, 0.18)",
   },
   "Low / Risky": {
-    badgeClass: "border-slate-500/35 bg-slate-500/12 text-rose-300",
-    barClass: "bg-rose-400/85",
-    dialColor: "#fb7185",
-    trackColor: "rgba(148, 163, 184, 0.2)",
+    badgeClass: "border-[#FF6B6B]/35 bg-[#FF6B6B]/12 text-[#FF6B6B]",
+    barClass: "bg-[#FF6B6B]",
+    dialColor: "#FF6B6B",
+    trackColor: "rgba(255, 107, 107, 0.18)",
   },
 };
+
+const STATUS_OPTIONS: Array<{ value: TrackedIssueStatus; label: string; activeClass: string }> = [
+  {
+    value: "new",
+    label: "New",
+    activeClass: "bg-[#62B6FF]/15 text-[#8AC9FF] ring-1 ring-[#62B6FF]/35",
+  },
+  {
+    value: "working",
+    label: "Working",
+    activeClass: "bg-[#3DDC97]/15 text-[#3DDC97] ring-1 ring-[#3DDC97]/35",
+  },
+  {
+    value: "dismissed",
+    label: "Dismissed",
+    activeClass: "bg-white/10 text-ink-muted ring-1 ring-white/20",
+  },
+];
+
+const SNIPER_SPECS = [
+  { label: "Noise Filter", value: "Auto-skip", detail: "Assigned issues, linked PRs & claim comments" },
+  { label: "Fit Dial", value: "0–100 pts", detail: "Activity, response time, unclaimed & scope" },
+  { label: "Cheat Sheet", value: "5 bullets", detail: "File tree + Gemini briefing on demand" },
+];
+
+const SKIP_FILTER_RULES = [
+  {
+    label: "Already assigned",
+    detail: "Issues with an active assignee are skipped so you avoid duplicate work.",
+  },
+  {
+    label: "Linked open or merged PR",
+    detail: "Timeline events connected to an open or merged pull request are filtered out.",
+  },
+  {
+    label: "Claim comment detected",
+    detail: 'Non-bot comments like "I want to work on this", "can I take this", or "assign me".',
+  },
+];
 
 function ScoreDial({
   score,
@@ -89,72 +131,77 @@ function ScoreDial({
   trackColor: string;
 }) {
   const clamped = Math.max(0, Math.min(100, score));
-  const r = 15;
+  const r = 13;
   const circumference = 2 * Math.PI * r;
   const arcLength = (circumference * 240) / 360;
   const filledLength = (arcLength * clamped) / 100;
 
   return (
-    <svg
-      width="36"
-      height="36"
-      viewBox="0 0 40 40"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <g transform="rotate(150 20 20)">
+    <svg width="28" height="28" viewBox="0 0 34 34" aria-hidden="true" className="shrink-0">
+      <g transform="rotate(150 17 17)">
         <circle
-          cx="20"
-          cy="20"
+          cx="17"
+          cy="17"
           r={r}
           fill="none"
           stroke={trackColor}
-          strokeWidth="3.2"
+          strokeWidth="3"
           strokeDasharray={`${arcLength} ${circumference}`}
           strokeLinecap="round"
         />
         <circle
-          cx="20"
-          cy="20"
+          cx="17"
+          cy="17"
           r={r}
           fill="none"
           stroke={dialColor}
-          strokeWidth="3.2"
+          strokeWidth="3"
           strokeDasharray={`${filledLength} ${circumference}`}
           strokeLinecap="round"
           className="transition-[stroke-dasharray] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
         />
       </g>
-      <circle cx="20" cy="20" r="2.2" fill={dialColor} opacity="0.85" />
+      <circle cx="17" cy="17" r="1.9" fill={dialColor} opacity="0.9" />
     </svg>
   );
 }
 
-const STATUS_OPTIONS: Array<{ value: TrackedIssueStatus; label: string; activeClass: string }> = [
-  {
-    value: "new",
-    label: "New",
-    activeClass: "bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/35",
-  },
-  {
-    value: "working",
-    label: "Working",
-    activeClass: "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35",
-  },
-  {
-    value: "dismissed",
-    label: "Dismissed",
-    activeClass: "bg-zinc-500/20 text-zinc-300 ring-1 ring-zinc-500/35",
-  },
-];
+function MiniScoreBar({
+  label,
+  score,
+  max,
+  colorClass,
+  title,
+}: {
+  label: string;
+  score: number;
+  max: number;
+  colorClass: string;
+  title: string;
+}) {
+  const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((score / max) * 100))) : 0;
+  return (
+    <div className="flex items-center gap-2" title={title}>
+      <span className="w-[82px] shrink-0 font-mono text-[11px] text-ink-muted">{label}</span>
+      <div className="h-1.5 w-16 overflow-hidden rounded-full bg-white/10">
+        <div
+          className={`h-full rounded-full transition-[width] duration-300 ${colorClass}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <span className="tabular-nums w-8 shrink-0 text-right font-mono text-[11px] text-ink-faint">
+        {score}/{max}
+      </span>
+    </div>
+  );
+}
 
-const SNIPER_SPECS = [
-  { label: "Noise Filter", value: "Auto-Skip", detail: "Assigned · linked PRs · claim comments" },
-  { label: "Fit Scoring", value: "0-100 pts", detail: "Recency · latency · unclaimed · scope" },
-  { label: "Cheat Sheet", value: "5 Bullets", detail: "File tree + Gemini on-demand briefing" },
-];
-
-export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: SniperViewProps) {
+export function SniperView({
+  isAuthenticated,
+  authLoading,
+  onLoginWithGitHub,
+  onCheckDiff,
+}: SniperViewProps) {
   const [watchlists, setWatchlists] = useState<Watchlist[]>([]);
   const [selectedWatchlistId, setSelectedWatchlistId] = useState<number | null>(null);
   const [watchlistsLoading, setWatchlistsLoading] = useState(false);
@@ -168,6 +215,8 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
 
   const [issues, setIssues] = useState<SniperIssue[]>([]);
   const [filteredNoiseCount, setFilteredNoiseCount] = useState(0);
+  const [skippedIssues, setSkippedIssues] = useState<NonNullable<SniperIssuesResponse["skipped_issues"]>>([]);
+  const [showSkippedPanel, setShowSkippedPanel] = useState(false);
   const [repoMetrics, setRepoMetrics] = useState<Record<string, RepoMetrics>>({});
   const [repoErrors, setRepoErrors] = useState<Array<{ repo_full_name: string; error: string }>>([]);
   const [issuesLoading, setIssuesLoading] = useState(false);
@@ -196,6 +245,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
       const data = await fetchSniperIssues(watchlistId);
       setIssues(data.issues);
       setFilteredNoiseCount(data.filtered_noise_count);
+      setSkippedIssues(Array.isArray(data.skipped_issues) ? data.skipped_issues : []);
       setRepoMetrics(data.repo_metrics);
       setRepoErrors(data.errors);
     } catch (err) {
@@ -231,6 +281,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
       } else {
         setIssues([]);
         setFilteredNoiseCount(0);
+        setSkippedIssues([]);
         setRepoMetrics({});
         setRepoErrors([]);
       }
@@ -292,6 +343,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
       } else {
         setIssues([]);
         setFilteredNoiseCount(0);
+        setSkippedIssues([]);
         setRepoMetrics({});
         setRepoErrors([]);
       }
@@ -444,10 +496,16 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
     [issues]
   );
 
+  const summaryHeadline = issuesLoading
+    ? "Scanning watched repositories..."
+    : watchlists.length === 0
+    ? "Add a repository to start finding issues"
+    : `${highFitCount} high-fit issue${highFitCount === 1 ? "" : "s"} ready`;
+
   if (authLoading) {
     return (
       <div className="flex min-h-[calc(100vh-3.5rem)] flex-col items-center justify-center gap-3 text-xs text-ink-muted">
-        <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+        <Loader2 className="h-5 w-5 animate-spin text-[#3DDC97]" />
         <span>Checking GitHub session...</span>
       </div>
     );
@@ -456,9 +514,9 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
   if (!isAuthenticated) {
     return (
       <div className="min-h-[calc(100vh-3.5rem)]">
-        <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-16">
+        <div className="mx-auto max-w-5xl px-4 py-10 sm:px-8 sm:py-16">
           <div className="animate-fade-up max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[10px] font-medium text-emerald-300 sm:text-[11px]">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#3DDC97]/35 bg-[#3DDC97]/10 px-3 py-1 font-mono text-[11px] font-medium text-[#3DDC97]">
               <Crosshair className="h-3.5 w-3.5 shrink-0" />
               <GlitchText text="IssueSniper · GitHub OAuth Required" />
             </div>
@@ -468,31 +526,31 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
             </h1>
 
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
-              Sign in with GitHub to unlock personal repo watchlists, 5,000 req/hr authenticated
-              GitHub API rate limits (token encrypted at rest), noise filtering, GSoC-Friendly
-              scoring, and tracked issue status with Gemini briefings.
+              Sign in with GitHub to unlock personal repo watchlists, 5,000 req/hr API rate limits
+              with your encrypted token, noise filtering, contributor fit scoring, and Gemini
+              briefings.
             </p>
           </div>
 
-          <div className="animate-fade-up-delay-1 mt-7 rounded-xl border border-white/10 bg-[#0b1015]/[0.88] p-5 shadow-panel backdrop-blur-md sm:p-6">
+          <div className="animate-fade-up-delay-1 mt-7 rounded-xl border border-white/10 bg-[#141921] p-5 shadow-panel sm:p-6">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1.5">
                 <h2 className="font-display text-base font-semibold text-ink">
                   Connect GitHub to launch IssueSniper
                 </h2>
                 <p className="max-w-lg text-xs leading-relaxed text-ink-muted">
-                  Anonymous users can keep using the{" "}
+                  Anonymous visitors can keep using the{" "}
                   <span className="font-medium text-ink">Review</span> tab with local browser
                   history. Sniper scopes watchlists, tracked issues, and briefings strictly to your
-                  signed-in account.
+                  account.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onLoginWithGitHub}
-                className="hover-lift inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-4 py-2.5 text-sm font-semibold text-emerald-100 shadow-[0_0_0_1px_rgba(16,185,129,0.12),0_10px_28px_-12px_rgba(0,255,186,0.35)] transition-all hover:border-cyan-300/60 hover:bg-emerald-500/25 hover:text-white hover:shadow-[0_0_22px_-4px_rgba(0,255,186,0.45),0_0_12px_-4px_rgba(0,104,255,0.4)]"
+                className="hover-lift inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#3DDC97] px-4 py-2.5 text-sm font-semibold text-[#0A1410] transition-colors hover:bg-[#52E3A4]"
               >
-                <Github className="h-4 w-4 text-emerald-300" />
+                <Github className="h-4 w-4" />
                 <span>Sign in with GitHub</span>
               </button>
             </div>
@@ -501,10 +559,10 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
           <div className="animate-fade-up-delay-2 mt-6 space-y-5">
             <PipelineStrip />
 
-            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 backdrop-blur-md sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 sm:grid-cols-3">
               {SNIPER_SPECS.map((spec) => (
-                <div key={spec.label} className="bg-[#0b1015]/[0.88] px-5 py-4">
-                  <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
+                <div key={spec.label} className="bg-[#141921] px-5 py-4">
+                  <div className="font-mono text-[11px] uppercase tracking-wider text-ink-faint">
                     {spec.label}
                   </div>
                   <div className="mt-1.5 flex items-center justify-start">
@@ -513,8 +571,8 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                       fontSize={24}
                       fontWeight={700}
                       letterSpacing={-0.5}
-                      strokeColor="#34d399"
-                      fillColor="#e6ebf2"
+                      strokeColor="#3DDC97"
+                      fillColor="#EDF1F5"
                       strokeWidth={1.2}
                       fillMode="wipe"
                       trigger="mount"
@@ -522,7 +580,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                       className="spec-stroke-text"
                     />
                   </div>
-                  <div className="mt-1 font-mono text-[11px] text-ink-muted">{spec.detail}</div>
+                  <div className="mt-1 text-xs text-ink-muted">{spec.detail}</div>
                 </div>
               ))}
             </div>
@@ -533,85 +591,168 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
   }
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
-      {/* Header strip + live stats */}
-      <div className="animate-fade-up flex flex-col gap-4 rounded-xl border border-white/10 bg-[#0b1015]/[0.88] p-5 shadow-panel backdrop-blur-md sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 space-y-1.5">
-          <div className="flex items-center gap-2">
-            <Crosshair className="h-4 w-4 shrink-0 text-emerald-400" />
-            <h1 className="font-display text-lg font-bold tracking-tight text-ink">
-              IssueSniper
-            </h1>
-            <span className="rounded-full border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
-              Scoped to You
-            </span>
+    <div className="mx-auto max-w-[1440px] space-y-4 px-4 py-5 sm:px-6 sm:py-5">
+      {/* Actionable summary header + clickable stat pills */}
+      <div className="animate-fade-up rounded-xl border border-white/10 bg-[#141921] p-4 shadow-panel sm:px-5 sm:py-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Crosshair className="h-4 w-4 shrink-0 text-[#3DDC97]" />
+              <h1 className="font-display text-xl font-bold tracking-tight text-ink">
+                {summaryHeadline}
+              </h1>
+              {watchlists.length > 0 && !issuesLoading && (
+                <span className="font-mono text-xs text-ink-faint">
+                  from {issues.length} clean across {watchlists.length}{" "}
+                  {watchlists.length === 1 ? "repo" : "repos"}
+                </span>
+              )}
+            </div>
+            <p className="text-xs leading-relaxed text-ink-muted">
+              Filtered for assignments, linked PRs, and claim comments — scored on repo activity,
+              response time, and scope clarity.
+            </p>
           </div>
-          <p className="max-w-2xl text-xs leading-relaxed text-ink-muted">
-            Actionable open issues filtered for assignments, linked PRs, and claim comments —
-            scored on repo activity, maintainer latency, and scope clarity.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="grid grid-cols-4 gap-px overflow-hidden rounded-lg border border-white/10 bg-white/10">
-            <div className="bg-[#06090d]/95 px-3.5 py-2 text-center">
-              <div className="tabular-nums font-mono text-sm font-semibold text-ink">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="rounded-lg border border-white/10 bg-[#0E1116] px-3 py-1.5 text-center">
+              <div className="tabular-nums font-mono text-sm font-semibold leading-none text-ink">
                 {watchlists.length}
               </div>
-              <div className="font-mono text-[9px] uppercase tracking-wider text-ink-faint">
+              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-ink-faint">
                 Repos
               </div>
             </div>
-            <div className="bg-[#06090d]/95 px-3.5 py-2 text-center">
-              <div className="tabular-nums font-mono text-sm font-semibold text-ink">
+
+            <div className="rounded-lg border border-white/10 bg-[#0E1116] px-3 py-1.5 text-center">
+              <div className="tabular-nums font-mono text-sm font-semibold leading-none text-ink">
                 {issues.length}
               </div>
-              <div className="font-mono text-[9px] uppercase tracking-wider text-ink-faint">
+              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-ink-faint">
                 Clean
               </div>
             </div>
-            <div className="bg-[#06090d]/95 px-3.5 py-2 text-center">
-              <div className="tabular-nums font-mono text-sm font-semibold text-emerald-400">
+
+            {/* Clickable High fit pill */}
+            <button
+              type="button"
+              onClick={() => setFitFilter((prev) => (prev === "high" ? "all" : "high"))}
+              aria-pressed={fitFilter === "high"}
+              title="Filter to high-fit issues (75+)"
+              className={`rounded-lg border px-3 py-1.5 text-center transition-colors ${
+                fitFilter === "high"
+                  ? "border-[#3DDC97]/60 bg-[#3DDC97]/15 ring-1 ring-[#3DDC97]/35"
+                  : "border-white/10 bg-[#0E1116] hover:border-[#3DDC97]/40"
+              }`}
+            >
+              <div className="tabular-nums font-mono text-sm font-semibold leading-none text-[#3DDC97]">
                 {highFitCount}
               </div>
-              <div className="font-mono text-[9px] uppercase tracking-wider text-ink-faint">
-                High Fit
+              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-[#3DDC97]/90">
+                High fit
               </div>
-            </div>
-            <div className="bg-[#06090d]/95 px-3.5 py-2 text-center">
-              <div className="tabular-nums font-mono text-sm font-semibold text-amber-300">
+            </button>
+
+            {/* Clickable Skipped pill */}
+            <button
+              type="button"
+              onClick={() => setShowSkippedPanel((prev) => !prev)}
+              aria-expanded={showSkippedPanel}
+              title="Inspect why issues were skipped"
+              className={`rounded-lg border px-3 py-1.5 text-center transition-colors ${
+                showSkippedPanel
+                  ? "border-[#F2B84B]/60 bg-[#F2B84B]/15 ring-1 ring-[#F2B84B]/35"
+                  : "border-white/10 bg-[#0E1116] hover:border-[#F2B84B]/40"
+              }`}
+            >
+              <div className="tabular-nums font-mono text-sm font-semibold leading-none text-[#F2B84B]">
                 {filteredNoiseCount}
               </div>
-              <div className="font-mono text-[9px] uppercase tracking-wider text-ink-faint">
+              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-[#F2B84B]/90">
                 Skipped
               </div>
-            </div>
-          </div>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => void loadIssues(selectedWatchlistId)}
-            disabled={issuesLoading || watchlists.length === 0}
-            className="hover-lift inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-[#081316]/90 px-3.5 py-2 text-xs font-medium text-emerald-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_0_0_1px_rgba(0,255,186,0.08)] transition-all hover:border-cyan-300/60 hover:bg-emerald-500/15 hover:text-white hover:shadow-[0_0_20px_-4px_rgba(0,255,186,0.45),0_0_12px_-4px_rgba(0,104,255,0.4)] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 text-emerald-300 ${issuesLoading ? "animate-spin" : ""}`} />
-            <span>Refresh Feed</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => void loadIssues(selectedWatchlistId)}
+              disabled={issuesLoading || watchlists.length === 0}
+              className="hover-lift inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E27] px-3 py-2.5 text-xs font-medium text-ink transition-colors hover:border-[#3DDC97]/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-[#3DDC97] ${issuesLoading ? "animate-spin" : ""}`}
+              />
+              <span>Refresh Feed</span>
+            </button>
+          </div>
         </div>
+
+        {/* Expandable Skipped Noise Reason Breakdown */}
+        {showSkippedPanel && (
+          <div className="animate-fade-in mt-3.5 rounded-lg border border-[#F2B84B]/30 bg-[#0E1116] p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-[#F2B84B]">
+                {filteredNoiseCount} noisy {filteredNoiseCount === 1 ? "issue" : "issues"} filtered
+                out
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSkippedPanel(false)}
+                aria-label="Close skipped breakdown"
+                className="rounded p-0.5 text-ink-faint hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {skippedIssues.length > 0 ? (
+              <ul className="mt-2.5 space-y-1.5">
+                {skippedIssues.map((skipped, idx) => (
+                  <li
+                    key={`${skipped.issue_url ?? skipped.number ?? idx}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-white/[0.08] bg-[#141921] px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="min-w-0 truncate text-ink">
+                      {skipped.repo_full_name && skipped.number
+                        ? `${skipped.repo_full_name}#${skipped.number} `
+                        : ""}
+                      {skipped.title || "Filtered issue"}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-[#F2B84B]">
+                      {skipped.reason || "Noise filter matched"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {SKIP_FILTER_RULES.map((rule) => (
+                  <div
+                    key={rule.label}
+                    className="rounded-md border border-white/[0.08] bg-[#141921] px-3 py-2"
+                  >
+                    <div className="font-mono text-[11px] font-medium text-ink">{rule.label}</div>
+                    <p className="mt-0.5 text-xs leading-snug text-ink-muted">{rule.detail}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Asymmetric split workbench */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[328px_minmax(0,1fr)]">
+      {/* Split workbench */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[312px_minmax(0,1fr)]">
         {/* Watchlist manager */}
         <section
           aria-label="Repository watchlists"
-          className="h-fit space-y-4 rounded-xl border border-white/10 bg-[#0b1015]/[0.88] p-5 shadow-panel backdrop-blur-md"
+          className="h-fit space-y-4 rounded-xl border border-white/10 bg-[#141921] p-4 shadow-panel"
         >
           <div className="flex items-center justify-between">
             <h2 className="font-display text-sm font-semibold tracking-tight text-ink">
               Watchlists
             </h2>
-            <span className="tabular-nums rounded-full border border-line bg-surface-elevated px-2 py-0.5 font-mono text-[10px] text-ink-muted">
+            <span className="tabular-nums rounded-full border border-white/10 bg-[#181E27] px-2 py-0.5 font-mono text-[11px] text-ink-muted">
               {watchlists.length}
             </span>
           </div>
@@ -620,7 +761,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
             <div>
               <label
                 htmlFor="sniper-repo-input"
-                className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-ink-faint"
+                className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-ink-faint"
               >
                 GitHub Repo
               </label>
@@ -634,16 +775,16 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                 }}
                 placeholder="owner/repo (e.g. fastapi/fastapi)"
                 required
-                className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-faint focus:border-emerald-500/60"
+                className="w-full rounded-lg border border-white/15 bg-[#0E1116] px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-faint focus:border-[#3DDC97]/60"
               />
             </div>
 
             <div>
               <label
                 htmlFor="sniper-labels-input"
-                className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-ink-faint"
+                className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-ink-faint"
               >
-                Labels <span className="normal-case text-ink-faint/80">(optional, comma-sep)</span>
+                Labels <span className="normal-case text-ink-muted">(optional)</span>
               </label>
               <input
                 id="sniper-labels-input"
@@ -651,16 +792,16 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                 value={labelsInput}
                 onChange={(e) => setLabelsInput(e.target.value)}
                 placeholder="good first issue, help wanted"
-                className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 text-xs text-ink placeholder:text-ink-faint focus:border-emerald-500/60"
+                className="w-full rounded-lg border border-white/15 bg-[#0E1116] px-3 py-2 text-xs text-ink placeholder:text-ink-faint focus:border-[#3DDC97]/60"
               />
             </div>
 
             {watchlistError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200"
+                className="flex items-start gap-2 rounded-lg border border-[#FF6B6B]/35 bg-[#FF6B6B]/10 px-2.5 py-2 text-xs text-[#FFD4D4]"
               >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF6B6B]" />
                 <span>{watchlistError}</span>
               </div>
             )}
@@ -668,25 +809,25 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
             <button
               type="submit"
               disabled={addingRepo || !repoInput.trim()}
-              className="hover-lift inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400/45 bg-gradient-to-r from-[#081a18] via-[#0b1f22] to-[#081726] px-3.5 py-2.5 text-xs font-semibold text-emerald-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_0_0_1px_rgba(0,255,186,0.1)] transition-all hover:border-cyan-300/65 hover:from-[#0c2924] hover:via-[#0f2b30] hover:to-[#0a223a] hover:text-white hover:shadow-[0_0_24px_-4px_rgba(0,255,186,0.45),0_0_14px_-4px_rgba(0,104,255,0.45)] disabled:cursor-not-allowed disabled:opacity-45"
+              className="hover-lift inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#3DDC97] px-3.5 py-2 text-xs font-semibold text-[#0A1410] transition-colors hover:bg-[#52E3A4] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {addingRepo ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-300" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Plus className="h-3.5 w-3.5 text-emerald-300" />
+                <Plus className="h-3.5 w-3.5" />
               )}
               <span>Add to Watchlist</span>
             </button>
           </form>
 
-          <div className="border-t border-white/10 pt-4">
+          <div className="border-t border-white/10 pt-3">
             {watchlistsLoading && watchlists.length === 0 ? (
-              <div className="flex items-center justify-center gap-2 py-6 text-xs text-ink-muted">
-                <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+              <div className="flex items-center justify-center gap-2 py-5 text-xs text-ink-muted">
+                <Loader2 className="h-4 w-4 animate-spin text-[#3DDC97]" />
                 <span>Loading repos...</span>
               </div>
             ) : watchlists.length === 0 ? (
-              <p className="py-4 text-center text-xs text-ink-faint">
+              <p className="py-3 text-center text-xs text-ink-muted">
                 Add a repository above to fetch open, unclaimed issues.
               </p>
             ) : (
@@ -697,12 +838,12 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                     onClick={() => handleSelectWatchlist(null)}
                     className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${
                       selectedWatchlistId === null
-                        ? "border-emerald-500/35 bg-surface-elevated text-emerald-300"
-                        : "border-transparent text-ink-muted hover:border-line hover:bg-surface-hover/70 hover:text-ink"
+                        ? "border-[#3DDC97]/40 bg-[#181E27] text-[#3DDC97]"
+                        : "border-transparent text-ink-muted hover:border-white/10 hover:bg-[#181E27]/60 hover:text-ink"
                     }`}
                   >
                     <span>All Watched Repos</span>
-                    <span className="tabular-nums font-mono text-[10px] text-ink-faint">
+                    <span className="tabular-nums font-mono text-[11px] text-ink-faint">
                       {watchlists.length}
                     </span>
                   </button>
@@ -719,14 +860,14 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                       key={wl.id}
                       className={`group relative rounded-lg border transition-colors ${
                         active
-                          ? "border-emerald-400/40 bg-[#111922]/95 shadow-[inset_2px_0_0_#10b981]"
-                          : "border-white/10 bg-[#06090d]/85 hover:border-white/20"
+                          ? "border-[#3DDC97]/40 bg-[#181E27] shadow-[inset_2px_0_0_#3DDC97]"
+                          : "border-white/[0.08] bg-[#0E1116] hover:border-white/20"
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => handleSelectWatchlist(wl.id)}
-                        className="w-full px-3 py-2.5 pr-10 text-left"
+                        className="w-full px-3 py-2.5 pr-9 text-left"
                       >
                         <div className="truncate font-mono text-xs font-medium text-ink">
                           {wl.repo_full_name}
@@ -737,7 +878,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                             {wl.labels.map((label) => (
                               <span
                                 key={label}
-                                className="rounded border border-line bg-surface-elevated px-1.5 py-0.5 font-mono text-[9px] text-ink-muted"
+                                className="rounded border border-white/10 bg-[#141921] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
                               >
                                 {label}
                               </span>
@@ -746,21 +887,27 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                         )}
 
                         {metrics && (
-                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-ink-faint">
-                            <span className="inline-flex items-center gap-1" title="Days since last merged PR">
-                              <GitMerge className="h-3 w-3 text-emerald-400/80" />
-                              {metrics.days_since_last_merge !== null &&
-                              metrics.days_since_last_merge !== undefined
-                                ? `${metrics.days_since_last_merge}d`
-                                : "n/a"}
-                            </span>
-                            <span className="inline-flex items-center gap-1" title="Median time to first review">
-                              <Clock className="h-3 w-3 text-sky-400/80" />
-                              {metrics.median_time_to_first_review_hours !== null &&
-                              metrics.median_time_to_first_review_hours !== undefined
-                                ? `${metrics.median_time_to_first_review_hours}h`
-                                : "n/a"}
-                            </span>
+                          <div className="mt-2 space-y-0.5 font-mono text-[11px] text-ink-muted">
+                            <div className="flex items-center gap-1.5">
+                              <GitMerge className="h-3 w-3 shrink-0 text-[#3DDC97]" />
+                              <span>
+                                Last merge{" "}
+                                {metrics.days_since_last_merge !== null &&
+                                metrics.days_since_last_merge !== undefined
+                                  ? `${metrics.days_since_last_merge}d ago`
+                                  : "n/a"}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <Clock className="h-3 w-3 shrink-0 text-[#62B6FF]" />
+                              <span>
+                                Median review{" "}
+                                {metrics.median_time_to_first_review_hours !== null &&
+                                metrics.median_time_to_first_review_hours !== undefined
+                                  ? `${metrics.median_time_to_first_review_hours}h`
+                                  : "n/a"}
+                              </span>
+                            </div>
                           </div>
                         )}
                       </button>
@@ -771,12 +918,12 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           </span>
                         ) : isConfirming ? (
-                          <div className="flex items-center gap-0.5 rounded border border-rose-500/40 bg-canvas px-0.5 py-0.5 shadow-lg">
+                          <div className="flex items-center gap-0.5 rounded border border-[#FF6B6B]/40 bg-[#141921] px-0.5 py-0.5 shadow-lg">
                             <button
                               type="button"
                               onClick={() => void handleDeleteWatchlist(wl.id)}
                               aria-label={`Confirm remove ${wl.repo_full_name}`}
-                              className="rounded p-0.5 text-rose-400 hover:bg-rose-500/20"
+                              className="rounded p-0.5 text-[#FF6B6B] hover:bg-[#FF6B6B]/20"
                             >
                               <Check className="h-3 w-3" />
                             </button>
@@ -795,7 +942,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                             onClick={() => setConfirmDeleteWlId(wl.id)}
                             aria-label={`Remove ${wl.repo_full_name}`}
                             title="Remove from watchlist"
-                            className="rounded p-1 text-ink-faint opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-300 focus-visible:opacity-100 group-hover:opacity-100"
+                            className="rounded p-1 text-ink-faint opacity-0 transition-opacity hover:bg-[#FF6B6B]/15 hover:text-[#FF6B6B] focus-visible:opacity-100 group-hover:opacity-100"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -809,18 +956,17 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
           </div>
         </section>
 
-        {/* Filtered Issue Feed */}
-        <section aria-label="Scored issue feed" className="min-w-0 space-y-3.5">
-          {/* Per-repo warnings / errors */}
+        {/* Compact Scored Issue Feed */}
+        <section aria-label="Scored issue feed" className="min-w-0 space-y-3">
           {repoErrors.length > 0 && (
             <div className="space-y-2">
               {repoErrors.map((err) => (
                 <div
                   key={err.repo_full_name}
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
+                  className="flex items-start gap-2.5 rounded-lg border border-[#F2B84B]/35 bg-[#F2B84B]/10 px-3.5 py-2.5 text-xs text-[#FFE8B3]"
                 >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#F2B84B]" />
                   <span>
                     <strong className="font-mono font-semibold">{err.repo_full_name}:</strong>{" "}
                     {err.error}
@@ -833,17 +979,17 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
           {feedError && (
             <div
               role="alert"
-              className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
+              className="flex items-center justify-between gap-2 rounded-lg border border-[#FF6B6B]/35 bg-[#FF6B6B]/10 px-3.5 py-2.5 text-xs text-[#FFD4D4]"
             >
               <div className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <AlertCircle className="h-4 w-4 shrink-0 text-[#FF6B6B]" />
                 <span>{feedError}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setFeedError(null)}
                 aria-label="Dismiss error"
-                className="text-rose-300/80 hover:text-rose-200"
+                className="text-[#FFD4D4]/80 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -851,7 +997,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
           )}
 
           {/* Filter bar */}
-          <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#0b1015]/[0.88] p-3.5 shadow-panel backdrop-blur-md sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2.5 rounded-xl border border-white/10 bg-[#141921] p-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
               <input
@@ -860,7 +1006,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter issues by title, label, repo..."
                 aria-label="Filter sniper issues"
-                className="w-full rounded-md border border-line bg-canvas py-1.5 pl-8 pr-7 text-xs text-ink placeholder:text-ink-faint focus:border-emerald-500/50"
+                className="w-full rounded-md border border-white/10 bg-[#0E1116] py-1.5 pl-8 pr-7 text-xs text-ink placeholder:text-ink-faint focus:border-[#3DDC97]/50"
               />
               {searchQuery && (
                 <button
@@ -875,7 +1021,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-0.5 rounded-md border border-line bg-canvas p-0.5">
+              <div className="inline-flex items-center gap-0.5 rounded-md border border-white/10 bg-[#0E1116] p-0.5">
                 {(
                   [
                     { id: "all", label: "All" },
@@ -888,9 +1034,9 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                     key={tab.id}
                     type="button"
                     onClick={() => setFitFilter(tab.id)}
-                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
                       fitFilter === tab.id
-                        ? "bg-surface-elevated text-ink ring-1 ring-line-strong"
+                        ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                         : "text-ink-muted hover:text-ink"
                     }`}
                   >
@@ -899,27 +1045,27 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                 ))}
               </div>
 
-              <div className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas px-2 py-1 text-[11px]">
-                <Filter className="h-3 w-3 text-ink-faint" />
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#0E1116] px-2.5 py-1 text-xs">
+                <Filter className="h-3.5 w-3.5 text-ink-faint" />
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
                   aria-label="Filter by tracking status"
                   className="bg-transparent text-xs text-ink focus:outline-none"
                 >
-                  <option value="all" className="bg-surface text-ink">
+                  <option value="all" className="bg-[#141921] text-ink">
                     All status
                   </option>
-                  <option value="untracked" className="bg-surface text-ink">
+                  <option value="untracked" className="bg-[#141921] text-ink">
                     Untracked
                   </option>
-                  <option value="new" className="bg-surface text-ink">
+                  <option value="new" className="bg-[#141921] text-ink">
                     New
                   </option>
-                  <option value="working" className="bg-surface text-ink">
+                  <option value="working" className="bg-[#141921] text-ink">
                     Working
                   </option>
-                  <option value="dismissed" className="bg-surface text-ink">
+                  <option value="dismissed" className="bg-[#141921] text-ink">
                     Dismissed
                   </option>
                 </select>
@@ -927,56 +1073,57 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
             </div>
           </div>
 
-          {/* Issue list */}
+          {/* Issue rows */}
           {issuesLoading ? (
-            <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-white/10 bg-[#0b1015]/[0.88] py-16 text-xs text-ink-muted backdrop-blur-md">
-              <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+            <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-white/10 bg-[#141921] py-14 text-xs text-ink-muted">
+              <Loader2 className="h-5 w-5 animate-spin text-[#3DDC97]" />
               <span>Scanning watched repos & filtering noise...</span>
             </div>
           ) : watchlists.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/15 bg-[#0b1015]/[0.88] px-6 py-14 text-center backdrop-blur-md">
-              <Crosshair className="mx-auto h-6 w-6 text-emerald-400/70" />
+            <div className="rounded-xl border border-dashed border-white/15 bg-[#141921] px-6 py-12 text-center">
+              <Crosshair className="mx-auto h-6 w-6 text-[#3DDC97]/75" />
               <p className="mt-3 font-display text-sm font-semibold text-ink">
                 No watched repositories yet
               </p>
               <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-ink-muted">
                 Add a repo like{" "}
-                <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-[11px] text-ink">
+                <code className="rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-xs text-ink">
                   fastapi/fastapi
                 </code>{" "}
-                in the Watchlists panel to discover unclaimed, GSoC-friendly issues.
+                in the Watchlists panel to discover unclaimed, high-fit issues.
               </p>
             </div>
           ) : visibleIssues.length === 0 ? (
-            <div className="rounded-xl border border-white/10 bg-[#0b1015]/[0.88] px-6 py-14 text-center backdrop-blur-md">
+            <div className="rounded-xl border border-white/10 bg-[#141921] px-6 py-12 text-center">
               <p className="text-sm font-medium text-ink-muted">
                 No clean issues match your current filters.
               </p>
               {filteredNoiseCount > 0 && (
                 <p className="mt-1 text-xs text-ink-faint">
-                  {filteredNoiseCount} noisy issue{filteredNoiseCount === 1 ? "" : "s"} were
-                  auto-skipped (assigned, linked PR, or claim comment).
+                  {filteredNoiseCount} noisy {filteredNoiseCount === 1 ? "issue was" : "issues were"}{" "}
+                  skipped (click Skipped above to inspect filter rules).
                 </p>
               )}
             </div>
           ) : (
-            <ul className="space-y-4">
+            <ul className="space-y-2">
               {visibleIssues.map((issue, idx) => {
                 const fitMeta = FIT_BADGE_META[issue.fit_label];
                 const bd = issue.gsoc_breakdown;
                 const isExpanded = Boolean(expandedScores[issue.issue_url]);
                 const isMutating = mutatingUrl === issue.issue_url;
                 const isTracked = issue.tracked_issue_id !== null;
+                const showWorkflowStrip = isTracked && issue.status !== "dismissed";
 
                 const breakdownRows = [
                   {
-                    label: "Active Repo / Recent Merges",
+                    label: "Activity / Recent Merges",
                     score: bd.active_repo_score,
                     max: bd.active_repo_max,
                     detail: bd.active_repo_detail,
                   },
                   {
-                    label: "Maintainer Responsiveness",
+                    label: "Response Time",
                     score: bd.responsiveness_score,
                     max: bd.responsiveness_max,
                     detail: bd.responsiveness_detail,
@@ -988,7 +1135,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                     detail: bd.unclaimed_detail,
                   },
                   {
-                    label: "Clear Scope / Repro Steps",
+                    label: "Scope Clarity",
                     score: bd.scope_score,
                     max: bd.scope_max,
                     detail: bd.scope_detail,
@@ -998,151 +1145,146 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                 return (
                   <li
                     key={issue.issue_url}
-                    style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}
-                    className={`animate-list-item rounded-xl border bg-[#0b1015]/[0.92] shadow-panel transition-colors ${
+                    style={{ animationDelay: `${Math.min(idx * 35, 280)}ms` }}
+                    className={`animate-list-item rounded-lg border bg-[#141921] transition-colors ${
                       issue.status === "dismissed"
-                        ? "border-white/[0.08] opacity-65"
+                        ? "border-white/[0.07] opacity-60"
                         : issue.status === "working"
-                        ? "border-emerald-400/40"
-                        : "border-white/[0.09] hover:border-white/20"
+                        ? "border-[#3DDC97]/40"
+                        : "border-white/10 hover:border-white/20"
                     }`}
                   >
-                    <div className="space-y-3.5 p-5">
-                      {/* Compact repository & activity metadata line */}
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px] text-ink-faint">
-                        <span className="text-ink-muted">{issue.repo_full_name}</span>
-                        <span>#{issue.number}</span>
-                        {issue.updated_at && (
-                          <span>· updated {formatRelativeTime(issue.updated_at)}</span>
-                        )}
-                        <span className="inline-flex items-center gap-1">
-                          <MessageSquare className="h-3 w-3" />
-                          {issue.comments_count}
-                        </span>
-                        {bd.days_since_last_merge !== null && (
-                          <span className="inline-flex items-center gap-1">
-                            <GitMerge className="h-3 w-3 text-emerald-400/80" />
-                            {bd.days_since_last_merge}d ago
-                          </span>
-                        )}
-                        {bd.median_time_to_first_review_hours !== null && (
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3 w-3 text-sky-400/80" />
-                            {bd.median_time_to_first_review_hours}h review
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Tightened title + score pill row */}
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-                        <div className="min-w-0 flex-1 space-y-2.5">
-                          <a
-                            href={issue.issue_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="group/title inline-flex items-start gap-1.5 text-[15px] font-semibold leading-snug tracking-tight text-ink transition-colors hover:text-emerald-300"
-                          >
-                            <span>{issue.title}</span>
-                            <ExternalLink className="mt-[3px] h-3.5 w-3.5 shrink-0 text-ink-faint transition-colors group-hover/title:text-emerald-400" />
-                          </a>
-
-                          {issue.labels.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {issue.labels.map((label) => (
-                                <span
-                                  key={label}
-                                  className="rounded border border-white/10 bg-[#06090d]/90 px-2 py-0.5 font-mono text-[10px] text-ink-muted"
-                                >
-                                  {label}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* GSoC-Friendly Score Instrument Dial + Expand Toggle */}
-                        <button
-                          type="button"
-                          onClick={() => toggleScoreBreakdown(issue.issue_url)}
-                          aria-expanded={isExpanded}
-                          className={`inline-flex shrink-0 items-center gap-2.5 self-start rounded-lg border px-2.5 py-1.5 text-left transition-all hover:brightness-110 ${fitMeta.badgeClass}`}
-                        >
-                          <ScoreDial
-                            score={issue.gsoc_score}
-                            dialColor={fitMeta.dialColor}
-                            trackColor={fitMeta.trackColor}
-                          />
-                          <div className="flex flex-col pr-0.5">
-                            <div className="tabular-nums font-display text-base font-bold leading-tight">
-                              {issue.gsoc_score}
-                              <span className="ml-0.5 font-mono text-[10px] font-normal opacity-75">
-                                /100
+                    <div className="px-4 py-3">
+                      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+                        {/* Left: Compact meta + title + labels */}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[11px] text-ink-muted">
+                            <span className="font-medium text-ink">
+                              {issue.repo_full_name}#{issue.number}
+                            </span>
+                            {issue.updated_at && (
+                              <span className="text-ink-faint">
+                                Updated {formatRelativeTime(issue.updated_at)}
                               </span>
-                            </div>
-                            <div className="font-mono text-[9px] font-medium uppercase tracking-wider opacity-90">
-                              {issue.fit_label}
-                            </div>
+                            )}
+                            <span className="inline-flex items-center gap-1 text-ink-faint">
+                              <MessageSquare className="h-3 w-3" />
+                              {issue.comments_count}
+                            </span>
+                            {bd.days_since_last_merge !== null && (
+                              <span className="inline-flex items-center gap-1 text-[#3DDC97]/90">
+                                <GitMerge className="h-3 w-3" />
+                                Last merge {bd.days_since_last_merge}d ago
+                              </span>
+                            )}
+                            {bd.median_time_to_first_review_hours !== null && (
+                              <span className="inline-flex items-center gap-1 text-[#62B6FF]/90">
+                                <Clock className="h-3 w-3" />
+                                Median review {bd.median_time_to_first_review_hours}h
+                              </span>
+                            )}
                           </div>
-                          {isExpanded ? (
-                            <ChevronUp className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                          )}
-                        </button>
-                      </div>
 
-                      {/* Expandable 4-part score breakdown */}
-                      {isExpanded && (
-                        <div className="animate-fade-in grid grid-cols-1 gap-3 rounded-lg border border-white/10 bg-[#06090d]/90 p-4 sm:grid-cols-2">
-                          {breakdownRows.map((row) => {
-                            const pct = row.max > 0 ? Math.round((row.score / row.max) * 100) : 0;
-                            return (
-                              <div key={row.label} className="space-y-1.5">
-                                <div className="flex items-center justify-between gap-2 text-[11px]">
-                                  <span className="font-medium text-ink">{row.label}</span>
-                                  <span className="tabular-nums font-mono text-ink-muted">
-                                    {row.score}/{row.max}
-                                  </span>
-                                </div>
-                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                                  <div
-                                    className={`h-full rounded-full transition-all duration-300 ${fitMeta.barClass}`}
-                                    style={{ width: `${pct}%` }}
-                                  />
-                                </div>
-                                <p className="text-[10px] leading-snug text-ink-faint">
-                                  {row.detail}
-                                </p>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* Action bar: Track / Status Tracker + Gemini Briefing */}
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {!isTracked ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleTrackIssue(issue)}
-                              disabled={isMutating}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50"
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <a
+                              href={issue.issue_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="group/title inline-flex min-w-0 items-center gap-1.5 text-[14px] font-semibold leading-snug text-ink transition-colors hover:text-[#3DDC97]"
                             >
-                              {isMutating ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <BookmarkPlus className="h-3.5 w-3.5" />
-                              )}
-                              <span>Track Issue</span>
-                            </button>
-                          ) : (
-                            <div className="inline-flex items-center gap-1">
-                              <span className="mr-1 inline-flex items-center gap-1 font-mono text-[10px] text-emerald-400">
-                                <BookmarkCheck className="h-3.5 w-3.5" />
-                                Tracked
+                              <span className="truncate">{issue.title}</span>
+                              <ExternalLink className="h-3 w-3 shrink-0 text-ink-faint group-hover/title:text-[#3DDC97]" />
+                            </a>
+
+                            {issue.labels.slice(0, 3).map((label) => (
+                              <span
+                                key={label}
+                                className="rounded border border-white/10 bg-[#0E1116] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+                              >
+                                {label}
                               </span>
-                              <div className="inline-flex items-center gap-0.5 rounded-md border border-line bg-canvas p-0.5">
+                            ))}
+                            {issue.labels.length > 3 && (
+                              <span className="font-mono text-[10px] text-ink-faint">
+                                +{issue.labels.length - 3}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Right: 3 inline mini-bars + radial score + compact controls */}
+                        <div className="flex flex-wrap items-center gap-3 xl:shrink-0">
+                          <div className="hidden flex-col gap-1 border-r border-white/10 pr-3 sm:flex">
+                            <MiniScoreBar
+                              label="Activity"
+                              score={bd.active_repo_score}
+                              max={bd.active_repo_max}
+                              colorClass={fitMeta.barClass}
+                              title={bd.active_repo_detail}
+                            />
+                            <MiniScoreBar
+                              label="Response"
+                              score={bd.responsiveness_score}
+                              max={bd.responsiveness_max}
+                              colorClass={fitMeta.barClass}
+                              title={bd.responsiveness_detail}
+                            />
+                            <MiniScoreBar
+                              label="Scope"
+                              score={bd.scope_score}
+                              max={bd.scope_max}
+                              colorClass={fitMeta.barClass}
+                              title={bd.scope_detail}
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleScoreBreakdown(issue.issue_url)}
+                            aria-expanded={isExpanded}
+                            title="Toggle full 4-part score breakdown"
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-left transition-all hover:brightness-110 ${fitMeta.badgeClass}`}
+                          >
+                            <ScoreDial
+                              score={issue.gsoc_score}
+                              dialColor={fitMeta.dialColor}
+                              trackColor={fitMeta.trackColor}
+                            />
+                            <div className="leading-tight">
+                              <div className="tabular-nums font-display text-sm font-bold">
+                                {issue.gsoc_score}
+                                <span className="font-mono text-[10px] font-normal opacity-75">
+                                  /100
+                                </span>
+                              </div>
+                              <div className="font-mono text-[10px] font-medium uppercase tracking-wide">
+                                {issue.fit_label}
+                              </div>
+                            </div>
+                            {isExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5 opacity-80" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+                            )}
+                          </button>
+
+                          <div className="flex items-center gap-1.5">
+                            {!isTracked ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleTrackIssue(issue)}
+                                disabled={isMutating}
+                                className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#0E1116] px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-[#3DDC97]/45 hover:text-[#3DDC97] disabled:opacity-50"
+                              >
+                                {isMutating ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <BookmarkPlus className="h-3.5 w-3.5" />
+                                )}
+                                <span>Track</span>
+                              </button>
+                            ) : (
+                              <div className="inline-flex items-center gap-0.5 rounded-md border border-white/10 bg-[#0E1116] p-0.5">
                                 {STATUS_OPTIONS.map((opt) => {
                                   const active = issue.status === opt.value;
                                   return (
@@ -1162,19 +1304,79 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                                   );
                                 })}
                               </div>
-                            </div>
-                          )}
-                        </div>
+                            )}
 
-                        <button
-                          type="button"
-                          onClick={() => void runBriefingRequest(issue, false)}
-                          className="hover-lift inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          <span>{issue.llm_briefing ? "View Briefing" : "Briefing"}</span>
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => void runBriefingRequest(issue, false)}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#3DDC97]/35 bg-[#3DDC97]/10 px-2.5 py-1.5 text-xs font-medium text-[#3DDC97] transition-colors hover:bg-[#3DDC97]/20"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              <span>{issue.llm_briefing ? "View Brief" : "Briefing"}</span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
+
+                      {/* Workflow status strip for tracked / working issues */}
+                      {showWorkflowStrip && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-white/[0.08] pt-2 text-[11px]">
+                          <BookmarkCheck className="mr-0.5 h-3.5 w-3.5 text-[#3DDC97]" />
+                          <span
+                            className={`rounded px-2 py-0.5 font-mono font-medium ${
+                              issue.status === "working"
+                                ? "bg-[#3DDC97]/15 text-[#3DDC97]"
+                                : "bg-white/[0.05] text-ink-muted"
+                            }`}
+                          >
+                            Working
+                          </span>
+                          <ArrowRight className="h-3 w-3 text-ink-faint" />
+                          <button
+                            type="button"
+                            onClick={onCheckDiff}
+                            className="rounded border border-[#3DDC97]/30 bg-[#0E1116] px-2 py-0.5 font-mono font-medium text-[#3DDC97] transition-colors hover:border-[#3DDC97]/60 hover:bg-[#3DDC97]/12"
+                          >
+                            Check diff
+                          </button>
+                          <ArrowRight className="h-3 w-3 text-ink-faint" />
+                          <span className="rounded bg-white/[0.04] px-2 py-0.5 font-mono text-ink-faint">
+                            PR opened
+                          </span>
+                          <ArrowRight className="h-3 w-3 text-ink-faint" />
+                          <span className="rounded bg-white/[0.04] px-2 py-0.5 font-mono text-ink-faint">
+                            Merged
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Expandable full 4-part breakdown */}
+                      {isExpanded && (
+                        <div className="animate-fade-in mt-3 grid grid-cols-1 gap-3 rounded-lg border border-white/10 bg-[#0E1116] p-3.5 sm:grid-cols-2">
+                          {breakdownRows.map((row) => {
+                            const pct = row.max > 0 ? Math.round((row.score / row.max) * 100) : 0;
+                            return (
+                              <div key={row.label} className="space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="font-medium text-ink">{row.label}</span>
+                                  <span className="tabular-nums font-mono text-ink-muted">
+                                    {row.score}/{row.max}
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-300 ${fitMeta.barClass}`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                <p className="text-[11px] leading-snug text-ink-muted">
+                                  {row.detail}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </li>
                 );

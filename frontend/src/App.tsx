@@ -43,11 +43,13 @@ import { GlitchText } from "./components/GlitchText";
 import { InputPanel } from "./components/InputPanel";
 import Magnet from "./components/Magnet";
 import { PipelineStrip } from "./components/PipelineStrip";
+import { SampleDiffPreview } from "./components/SampleDiffPreview";
 import { Sidebar } from "./components/Sidebar";
 import { SniperView } from "./components/SniperView";
 import StrokeText from "./components/StrokeText";
 import { SummaryHeader } from "./components/SummaryHeader";
 import { useAuth } from "./context/AuthContext";
+import { SAMPLE_DIFF_TEXT, SAMPLE_DIFF_TITLE } from "./data/sampleDiff";
 import type {
   GuestReviewRecord,
   HistoryItem,
@@ -136,9 +138,21 @@ function BrandMark() {
 }
 
 const ENGINE_SPECS = [
-  { label: "Rule Suites", value: "6 modules", detail: "SCR · SEC · HYG · CMP · AST · DEP" },
-  { label: "Policy & Export", value: ".pulllint.yml", detail: "SARIF 2.1.0 · Markdown · JSON" },
-  { label: "Ingestion", value: "Jobs + SSE", detail: "ETag cache · HMAC webhooks" },
+  {
+    label: "Secrets Guard",
+    value: "Leaked keys",
+    detail: "Catches hardcoded API tokens & private keys before merge",
+  },
+  {
+    label: "Dependency Risk",
+    value: "Risky deps",
+    detail: "Flags unpinned versions & insecure HTTP package installs",
+  },
+  {
+    label: "Team Policy",
+    value: "Policy rules",
+    detail: "Enforces .pulllint.yml thresholds & SARIF reports",
+  },
 ];
 
 export default function App() {
@@ -192,6 +206,16 @@ export default function App() {
   const jumpNonceRef = useRef(0);
   const streamAbortRef = useRef<AbortController | null>(null);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const initialModeSetRef = useRef(false);
+
+  // Default signed-in users into IssueSniper on initial auth resolution
+  useEffect(() => {
+    if (authLoading || initialModeSetRef.current) return;
+    initialModeSetRef.current = true;
+    if (isAuthenticated) {
+      setWorkspaceMode("sniper");
+    }
+  }, [authLoading, isAuthenticated]);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -709,13 +733,13 @@ export default function App() {
     (workspaceMode === "sniper" && !isAuthenticated);
 
   return (
-    <div className="relative min-h-screen bg-[#06090d] text-ink">
+    <div className="relative min-h-screen bg-[#0E1116] text-ink">
       {showCircuitBackground ? (
         <CircuitFlash />
       ) : (
         <div
           aria-hidden="true"
-          className="bg-precision-grid pointer-events-none fixed inset-0 z-0 bg-[#06090d]"
+          className="bg-precision-grid pointer-events-none fixed inset-0 z-0 bg-[#0E1116]"
         />
       )}
       <div className="relative z-10 flex min-h-screen flex-col">
@@ -1086,6 +1110,7 @@ export default function App() {
                 isAuthenticated={isAuthenticated}
                 authLoading={authLoading}
                 onLoginWithGitHub={loginWithGitHub}
+                onCheckDiff={() => setWorkspaceMode("review")}
               />
             ) : detailLoading ? (
               <div className="flex h-[calc(100vh-3.5rem)] flex-col items-center justify-center gap-3 text-sm text-ink-muted">
@@ -1179,29 +1204,40 @@ export default function App() {
               </div>
             ) : (
               <div className="min-h-[calc(100vh-3.5rem)]">
-                <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-14">
-                  <div className="animate-fade-up max-w-2xl">
-                    <div className="group inline-flex max-w-full items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[10px] font-medium text-emerald-300 transition-colors hover:border-emerald-400/50 sm:text-[11px]">
-                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                      <GlitchText text="AST + policy static analysis · FastAPI + SSE" />
+                <div className="mx-auto max-w-6xl px-4 py-10 sm:px-8 sm:py-12">
+                  {/* Split hero: Outcome headline + clickable live sample diff preview */}
+                  <div className="grid grid-cols-1 items-center gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)]">
+                    <div className="animate-fade-up space-y-4">
+                      <div className="group inline-flex max-w-full items-center gap-2 rounded-full border border-[#3DDC97]/35 bg-[#3DDC97]/10 px-3 py-1 font-mono text-[11px] font-medium text-[#3DDC97]">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                        <GlitchText text="Catches secrets, risky deps & policy breaks" />
+                      </div>
+
+                      <h1 className="font-display text-3xl font-bold leading-[1.08] tracking-tight text-ink sm:text-4xl lg:text-[44px]">
+                        <CipherReveal text="Catch PR risk before code lands on main." />
+                      </h1>
+
+                      <p className="max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
+                        Paste a public GitHub Pull Request or unified{" "}
+                        <code className="rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-xs text-ink">
+                          git diff
+                        </code>{" "}
+                        to spot leaked credentials, unsafe code paths, unpinned packages, and{" "}
+                        <code className="rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-xs text-ink">
+                          .pulllint.yml
+                        </code>{" "}
+                        policy violations in seconds.
+                      </p>
                     </div>
 
-                    <h1 className="mt-4 font-display text-3xl font-bold leading-[1.08] tracking-tight text-ink sm:text-4xl lg:text-[44px]">
-                      <CipherReveal text="Inspect PR risk before code lands on main." />
-                    </h1>
-
-                    <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
-                      Analyze any public GitHub Pull Request or raw{" "}
-                      <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-ink">
-                        git diff
-                      </code>{" "}
-                      with optional{" "}
-                      <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-ink">
-                        .pulllint.yml
-                      </code>{" "}
-                      policies, Python AST checks, dependency drift detection, live SSE jobs, and
-                      SARIF/Markdown exports.
-                    </p>
+                    <div className="animate-fade-up-delay-1">
+                      <SampleDiffPreview
+                        disabled={submitting}
+                        onTrySample={() => {
+                          void handleSubmitDiff(SAMPLE_DIFF_TITLE, SAMPLE_DIFF_TEXT, null, true);
+                        }}
+                      />
+                    </div>
                   </div>
 
                   <div className="animate-fade-up-delay-1 mt-7">
@@ -1218,20 +1254,20 @@ export default function App() {
                   <div className="animate-fade-up-delay-2 mt-6 space-y-5">
                     <PipelineStrip />
 
-                    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 backdrop-blur-md sm:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 sm:grid-cols-3">
                       {ENGINE_SPECS.map((spec) => (
-                        <div key={spec.label} className="bg-[#0b1015]/90 px-4 py-3.5">
-                          <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
+                        <div key={spec.label} className="bg-[#141921] px-5 py-4">
+                          <div className="font-mono text-[11px] uppercase tracking-wider text-ink-faint">
                             {spec.label}
                           </div>
                           <div className="mt-1.5 flex items-center justify-start">
                             <StrokeText
                               text={spec.value}
-                              fontSize={26}
+                              fontSize={24}
                               fontWeight={700}
                               letterSpacing={-0.5}
-                              strokeColor="#34d399"
-                              fillColor="#e6ebf2"
+                              strokeColor="#3DDC97"
+                              fillColor="#EDF1F5"
                               strokeWidth={1.2}
                               fillMode="wipe"
                               trigger="mount"
@@ -1239,7 +1275,7 @@ export default function App() {
                               className="spec-stroke-text"
                             />
                           </div>
-                          <div className="mt-1 font-mono text-[11px] text-ink-muted">
+                          <div className="mt-1 text-xs leading-relaxed text-ink-muted">
                             {spec.detail}
                           </div>
                         </div>

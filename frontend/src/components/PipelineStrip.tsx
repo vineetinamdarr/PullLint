@@ -6,28 +6,28 @@ const PIPELINE_STEPS = [
     label: "PR Diff",
     detail: "GitHub URL or raw patch",
     icon: GitPullRequest,
-    accentClass: "text-emerald-400 border-emerald-500/30 bg-emerald-500/10",
+    accentClass: "border-[#3DDC97]/35 bg-[#3DDC97]/12 text-[#3DDC97]",
   },
   {
     index: "02",
     label: "AST Lint",
-    detail: "SCR · SEC · AST · policy",
+    detail: "Secrets, security & policy",
     icon: ShieldCheck,
-    accentClass: "text-teal-300 border-teal-500/30 bg-teal-500/10",
+    accentClass: "border-[#3DDC97]/30 bg-[#3DDC97]/10 text-[#66E4AC]",
   },
   {
     index: "03",
     label: "IssueSniper Score",
-    detail: "0–100 GSoC fit dial",
+    detail: "0–100 contributor fit",
     icon: Gauge,
-    accentClass: "text-cyan-300 border-cyan-500/30 bg-cyan-500/10",
+    accentClass: "border-[#F2B84B]/35 bg-[#F2B84B]/12 text-[#F2B84B]",
   },
   {
     index: "04",
     label: "Gemini Briefing",
     detail: "5-bullet repo cheat sheet",
     icon: Sparkles,
-    accentClass: "text-sky-300 border-sky-500/30 bg-sky-500/10",
+    accentClass: "border-white/15 bg-white/[0.06] text-ink",
   },
 ];
 
@@ -35,44 +35,44 @@ export function PipelineStrip() {
   return (
     <div
       aria-label="PullLint analysis pipeline"
-      className="rounded-xl border border-white/10 bg-[#0b1015]/90 p-3.5 backdrop-blur-md sm:px-5 sm:py-4"
+      className="rounded-xl border border-white/10 bg-[#141921] p-4 sm:p-5"
     >
-      <div className="mb-2.5 flex items-center justify-between">
-        <span className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-          End-to-End Pipeline
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+          Workflow Pipeline
         </span>
-        <span className="font-mono text-[10px] text-emerald-400/80">
-          Review → Sniper → Brief
+        <span className="font-mono text-[11px] text-[#3DDC97]">
+          Review to first PR
         </span>
       </div>
 
-      <ol className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-1.5">
+      <ol className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
         {PIPELINE_STEPS.map((step, idx) => {
           const Icon = step.icon;
           return (
-            <li key={step.index} className="flex min-w-0 flex-1 items-center gap-1.5">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#06090d]/90 px-3 py-2.5">
+            <li key={step.index} className="relative flex min-w-0 items-stretch">
+              <div className="flex w-full items-start gap-3 rounded-lg border border-white/10 bg-[#0E1116] px-3.5 py-3">
                 <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${step.accentClass}`}
+                  className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${step.accentClass}`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-4 w-4" />
                 </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[9px] text-ink-faint">{step.index}</span>
-                    <span className="truncate font-display text-xs font-semibold text-ink">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="font-mono text-[11px] font-medium text-ink-faint">
+                      {step.index}
+                    </span>
+                    <span className="font-display text-[13px] font-semibold leading-snug text-ink">
                       {step.label}
                     </span>
                   </div>
-                  <div className="truncate font-mono text-[10px] text-ink-faint">
-                    {step.detail}
-                  </div>
+                  <p className="text-xs leading-snug text-ink-muted">{step.detail}</p>
                 </div>
               </div>
               {idx < PIPELINE_STEPS.length - 1 && (
                 <ArrowRight
                   aria-hidden="true"
-                  className="hidden h-3.5 w-3.5 shrink-0 text-ink-faint/60 sm:block"
+                  className="pointer-events-none absolute -right-2.5 top-1/2 z-10 hidden h-3.5 w-3.5 -translate-y-1/2 rounded-full bg-[#141921] text-ink-faint lg:block"
                 />
               )}
             </li>

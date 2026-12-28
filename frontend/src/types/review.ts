@@ -261,6 +261,13 @@ export interface SniperIssuesResponse {
   filtered_noise_count: number;
   repo_metrics: Record<string, RepoMetrics>;
   errors: Array<{ repo_full_name: string; error: string }>;
+  skipped_issues?: Array<{
+    repo_full_name?: string;
+    number?: number;
+    title?: string;
+    issue_url?: string;
+    reason?: string;
+  }>;
 }
 
 export interface TrackedIssue {

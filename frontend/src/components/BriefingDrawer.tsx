@@ -139,7 +139,7 @@ export function BriefingDrawer({
       onClick={onClose}
     >
       <div
-        className="animate-fade-in flex h-full w-full max-w-lg flex-col border-l border-white/10 bg-[#0b1015]/[0.94] shadow-2xl backdrop-blur-xl"
+        className="animate-fade-in flex h-full w-full max-w-lg flex-col border-l border-white/10 bg-[#141921] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 border-b border-white/10 px-5 py-4">
@@ -228,13 +228,13 @@ export function BriefingDrawer({
               <div
                 role="status"
                 aria-label="Generating briefing"
-                className="flex items-center gap-2 rounded-full border border-white/10 bg-[#06090d]/90 px-4 py-2.5"
+                className="flex items-center gap-2 rounded-full border border-white/10 bg-[#0E1116] px-4 py-2.5"
               >
-                <span className="thinking-dot h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" />
-                <span className="thinking-dot h-2 w-2 rounded-full bg-teal-300 shadow-[0_0_8px_rgba(45,212,191,0.65)]" />
-                <span className="thinking-dot h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(6,182,212,0.7)]" />
+                <span className="thinking-dot h-2 w-2 rounded-full bg-[#3DDC97]" />
+                <span className="thinking-dot h-2 w-2 rounded-full bg-[#3DDC97]/80" />
+                <span className="thinking-dot h-2 w-2 rounded-full bg-[#62B6FF]" />
               </div>
-              <p className="font-mono text-[11px] tracking-wide text-ink-muted">
+              <p className="font-mono text-xs tracking-wide text-ink-muted">
                 Analyzing repo tree & issue context...
               </p>
             </div>

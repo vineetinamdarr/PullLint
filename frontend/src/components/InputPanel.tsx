@@ -14,7 +14,6 @@ import {
 
 import { SAMPLE_DIFF_TEXT, SAMPLE_DIFF_TITLE } from "../data/sampleDiff";
 import type { ReviewJobEvent } from "../types/review";
-import SpecularButton from "./SpecularButton";
 
 type InputMode = "github" | "diff";
 
@@ -96,90 +95,61 @@ export function InputPanel({
   const pct = Math.max(0, Math.min(100, jobProgress?.progress ?? 0));
 
   return (
-    <div className="rounded-xl border border-line bg-surface shadow-panel">
+    <div className="rounded-xl border border-white/10 bg-[#141921] shadow-panel">
       {/* Mode toggle bar */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 overflow-visible border-b border-line px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
         <div
           role="tablist"
           aria-label="Review input source"
-          className="inline-flex flex-wrap items-center gap-2 overflow-visible"
+          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0E1116] p-1"
         >
-          <SpecularButton
+          <button
             type="button"
             role="tab"
             aria-selected={mode === "github"}
             onClick={() => handleModeChange("github")}
-            size="sm"
-            radius={10}
-            tint={mode === "github" ? "#00ffba" : "#ffffff"}
-            tintOpacity={mode === "github" ? 0.1 : 0.04}
-            textColor="#f5f5f5"
-            lineColor="#00ffba"
-            baseColor={mode === "github" ? "#0068ff" : "#525252"}
-            intensity={mode === "github" ? 1 : 0.9}
-            idleIntensity={mode === "github" ? 0.45 : 0.3}
-            shineSize={10}
-            shineFade={34}
-            thickness={1.2}
-            glow={0.85}
-            followMouse
-            proximity={220}
-            className={`specular-button--toolbar${mode === "github" ? " specular-button--toolbar-active" : ""}`}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              mode === "github"
+                ? "bg-[#181E27] text-ink ring-1 ring-white/15"
+                : "text-ink-muted hover:text-ink"
+            }`}
           >
-            <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <GitPullRequest
+              className={`h-3.5 w-3.5 shrink-0 ${
+                mode === "github" ? "text-[#3DDC97]" : "text-ink-faint"
+              }`}
+            />
             <span>GitHub PR URL</span>
-          </SpecularButton>
+          </button>
 
-          <SpecularButton
+          <button
             type="button"
             role="tab"
             aria-selected={mode === "diff"}
             onClick={() => handleModeChange("diff")}
-            size="sm"
-            radius={10}
-            tint={mode === "diff" ? "#00ffba" : "#ffffff"}
-            tintOpacity={mode === "diff" ? 0.1 : 0.04}
-            textColor="#f5f5f5"
-            lineColor="#00ffba"
-            baseColor={mode === "diff" ? "#0068ff" : "#525252"}
-            intensity={mode === "diff" ? 1 : 0.9}
-            idleIntensity={mode === "diff" ? 0.45 : 0.3}
-            shineSize={10}
-            shineFade={34}
-            thickness={1.2}
-            glow={0.85}
-            followMouse
-            proximity={220}
-            className={`specular-button--toolbar${mode === "diff" ? " specular-button--toolbar-active" : ""}`}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              mode === "diff"
+                ? "bg-[#181E27] text-ink ring-1 ring-white/15"
+                : "text-ink-muted hover:text-ink"
+            }`}
           >
-            <FileDiff className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <FileDiff
+              className={`h-3.5 w-3.5 shrink-0 ${
+                mode === "diff" ? "text-[#3DDC97]" : "text-ink-faint"
+              }`}
+            />
             <span>Paste Raw Diff</span>
-          </SpecularButton>
+          </button>
         </div>
 
-        <SpecularButton
+        <button
           type="button"
           onClick={handleLoadSample}
-          size="sm"
-          radius={10}
-          tint="#ffffff"
-          tintOpacity={0.04}
-          textColor="#f5f5f5"
-          lineColor="#00ffba"
-          baseColor="#525252"
-          intensity={0.9}
-          idleIntensity={0.3}
-          shineSize={10}
-          shineFade={34}
-          thickness={1.2}
-          glow={0.85}
-          followMouse
-          proximity={220}
-          className="specular-button--toolbar"
+          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-ink-muted underline-offset-4 transition-colors hover:text-[#3DDC97] hover:underline"
         >
-          <FlaskConical className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+          <FlaskConical className="h-3.5 w-3.5 shrink-0 text-[#3DDC97]" />
           <span>Load Sample Diff</span>
-        </SpecularButton>
+        </button>
       </div>
 
       <form onSubmit={handleSubmit} className={compact ? "space-y-4 p-4" : "space-y-4 p-5"}>
@@ -341,43 +311,28 @@ export function InputPanel({
           </div>
         )}
 
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 overflow-visible pt-1">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-ink-muted select-none">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <label className="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-ink-muted">
             <input
               type="checkbox"
               checked={useBackgroundJob}
               onChange={(e) => setUseBackgroundJob(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-line-strong bg-canvas accent-emerald-500"
+              className="h-3.5 w-3.5 rounded border-white/20 bg-[#0E1116] accent-[#3DDC97]"
             />
-            <span>Background job (live SSE)</span>
+            <span>Run in background with live progress</span>
           </label>
 
-          <SpecularButton
+          <button
             type="submit"
             disabled={!canSubmit}
-            size="md"
-            radius={12}
-            tint="#00ffba"
-            tintOpacity={0.14}
-            textColor="#ecfdf5"
-            lineColor="#00ffba"
-            baseColor="#0068ff"
-            intensity={1.15}
-            idleIntensity={0.4}
-            shineSize={12}
-            shineFade={34}
-            thickness={1.4}
-            glow={1}
-            followMouse
-            proximity={260}
-            className="specular-button--primary"
+            className="hover-lift inline-flex items-center justify-center gap-2 rounded-lg bg-[#3DDC97] px-4 py-2.5 text-sm font-semibold text-[#0A1410] transition-colors hover:bg-[#52E3A4] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {submitting ? (
               <>
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                 <span>
                   {useBackgroundJob
-                    ? "Running Job..."
+                    ? "Running Review..."
                     : mode === "github"
                     ? "Fetching & Analyzing..."
                     : "Analyzing Diff..."}
@@ -386,10 +341,10 @@ export function InputPanel({
             ) : (
               <>
                 <span>{mode === "github" ? "Analyze Pull Request" : "Analyze Diff"}</span>
-                <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                <ArrowRight className="h-4 w-4 shrink-0" />
               </>
             )}
-          </SpecularButton>
+          </button>
         </div>
       </form>
     </div>

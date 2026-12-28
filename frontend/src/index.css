@@ -5,29 +5,29 @@
 :root {
   color-scheme: dark;
 
-  --bg-canvas: #090b0e;
-  --bg-surface: #0e1116;
-  --bg-elevated: #141921;
-  --bg-hover: #19202a;
+  --bg-canvas: #0E1116;
+  --bg-surface: #141921;
+  --bg-elevated: #181E27;
+  --bg-hover: #1E2631;
 
-  --border-subtle: #1f2631;
-  --border-strong: #2d3748;
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
 
-  --text-primary: #e6ebf2;
-  --text-muted: #93a0b4;
-  --text-faint: #647287;
+  --text-primary: #EDF1F5;
+  --text-muted: #A6B2C2;
+  --text-faint: #8796AA;
 
-  --accent: #10b981;
-  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent: #3DDC97;
+  --accent-soft: rgba(61, 220, 151, 0.14);
 
-  --sev-critical: #f43f5e;
-  --sev-warning: #f59e0b;
-  --sev-info: #38bdf8;
+  --sev-critical: #FF6B6B;
+  --sev-warning: #F2B84B;
+  --sev-info: #62B6FF;
 
-  --diff-add-bg: rgba(16, 185, 129, 0.09);
-  --diff-add-gutter: rgba(16, 185, 129, 0.16);
-  --diff-remove-bg: rgba(244, 63, 94, 0.09);
-  --diff-remove-gutter: rgba(244, 63, 94, 0.16);
+  --diff-add-bg: rgba(61, 220, 151, 0.09);
+  --diff-add-gutter: rgba(61, 220, 151, 0.16);
+  --diff-remove-bg: rgba(255, 107, 107, 0.09);
+  --diff-remove-gutter: rgba(255, 107, 107, 0.16);
 
   --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -39,7 +39,7 @@
     min-height: 100%;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
-    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+    font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   }
 
   button,
@@ -47,7 +47,7 @@
   input,
   textarea,
   select {
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 focus-visible:ring-offset-0;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3DDC97]/60 focus-visible:ring-offset-0;
   }
 }
 
@@ -62,10 +62,25 @@
 
 .bg-precision-grid {
   background-image:
-    radial-gradient(circle at 1px 1px, rgba(226, 232, 240, 0.04) 1px, transparent 0),
-    linear-gradient(to right, rgba(148, 163, 184, 0.022) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.022) 1px, transparent 1px);
+    radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.036) 1px, transparent 0),
+    linear-gradient(to right, rgba(255, 255, 255, 0.018) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
   background-size: 24px 24px, 96px 96px, 96px 96px;
+}
+
+@keyframes diff-callout-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.diff-callout-enter {
+  animation: diff-callout-enter 440ms var(--ease-out-expo) both;
 }
 
 @keyframes circuit-pulse {
