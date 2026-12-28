@@ -91,7 +91,7 @@ function renderBriefingContent(markdown: string): ReactNode {
         {bullets.map((item, i) => (
           <li
             key={i}
-            className="flex gap-3 rounded-lg border border-line bg-canvas/85 p-3 text-xs leading-relaxed text-ink-muted"
+            className="flex gap-3 rounded-lg border border-white/10 bg-[#06090d]/90 p-3.5 text-xs leading-relaxed text-ink-muted"
           >
             <span className="tabular-nums mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-emerald-500/30 bg-emerald-500/10 font-mono text-[10px] font-semibold text-emerald-300">
               {i + 1}
@@ -140,10 +140,10 @@ export function BriefingDrawer({
       onClick={onClose}
     >
       <div
-        className="animate-fade-in flex h-full w-full max-w-lg flex-col border-l border-line bg-surface shadow-2xl"
+        className="animate-fade-in flex h-full w-full max-w-lg flex-col border-l border-white/10 bg-[#0b1015]/[0.94] shadow-2xl backdrop-blur-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3.5">
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 px-5 py-4">
           <div className="flex min-w-0 items-center gap-2">
             <Sparkles className="h-4 w-4 shrink-0 text-emerald-400" />
             <h2 className="truncate font-display text-sm font-semibold tracking-tight text-ink">
@@ -184,7 +184,7 @@ export function BriefingDrawer({
               disabled={loading}
               aria-label="Regenerate briefing"
               title="Regenerate briefing (?refresh=true)"
-              className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-elevated px-2 py-1 text-[11px] text-ink-muted hover:text-ink disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-400/30 bg-[#081316]/90 px-2.5 py-1 text-[11px] font-medium text-emerald-100 transition-all hover:border-cyan-300/60 hover:bg-emerald-500/15 hover:text-white hover:shadow-[0_0_16px_-4px_rgba(0,255,186,0.4)] disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
               <span className="hidden sm:inline">Refresh</span>
@@ -201,7 +201,7 @@ export function BriefingDrawer({
         </div>
 
         {/* Issue meta strip */}
-        <div className="border-b border-line bg-canvas/50 px-4 py-3">
+        <div className="border-b border-white/10 bg-[#06090d]/85 px-5 py-3.5">
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-ink-faint">
             <span className="truncate">
               {issue.repo_full_name}#{issue.number}
@@ -223,7 +223,7 @@ export function BriefingDrawer({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="flex-1 overflow-y-auto p-5">
           {loading ? (
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
               <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
