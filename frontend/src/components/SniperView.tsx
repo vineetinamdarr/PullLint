@@ -42,6 +42,7 @@ import type {
 } from "../types/review";
 import { formatRelativeTime } from "../utils/format";
 import { BriefingDrawer } from "./BriefingDrawer";
+import { HeroDotGrid } from "./HeroDotGrid";
 
 interface SniperViewProps {
   isAuthenticated: boolean;
@@ -553,10 +554,11 @@ export function SniperView({
   }
 
   // Signed-out Sniper Preview (3 realistic sample issues + Sign in CTA)
-  if (!isAuthenticated) {
+  if (!authLoading && !isAuthenticated) {
     return (
-      <div className="min-h-[calc(100vh-3.5rem)]">
-        <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-14">
+      <div className="relative min-h-[calc(100vh-3.5rem)] w-full overflow-x-clip">
+        <HeroDotGrid />
+        <div className="relative z-10 mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-14">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
             <div className="max-w-xl space-y-2.5">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#141921] px-2.5 py-0.5 text-[11px] font-medium text-[#3DDC97]">

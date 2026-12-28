@@ -180,7 +180,7 @@ export function InputPanel({
                 className="w-full rounded-lg border border-line-strong bg-canvas py-2.5 pl-9 pr-3 font-mono text-[13px] text-ink placeholder:text-ink-faint transition-colors focus:border-emerald-500/60"
               />
             </div>
-            <p className="text-[11px] text-ink-faint">
+            <p className="hidden text-[11px] text-ink-faint sm:block">
               Automatically caches responses with ETag revalidation and loads{" "}
               <code className="rounded bg-surface-elevated px-1 py-0.5 font-mono text-[10px] text-ink-muted">
                 .pulllint.yml

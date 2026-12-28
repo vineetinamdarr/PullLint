@@ -39,6 +39,7 @@ import { CipherReveal } from "./components/CipherReveal";
 import { DiffViewer } from "./components/DiffViewer";
 import { FindingsList } from "./components/FindingsList";
 import { GlitchText } from "./components/GlitchText";
+import { HeroDotGrid } from "./components/HeroDotGrid";
 import { InputPanel } from "./components/InputPanel";
 import { PipelineStrip } from "./components/PipelineStrip";
 import { SampleDiffPreview } from "./components/SampleDiffPreview";
@@ -742,8 +743,8 @@ export default function App() {
     <div className="relative min-h-screen bg-[#0E1116] text-ink">
       <div className="relative flex min-h-screen flex-col">
         {/* Solid sticky top header bar — single h-14 row, never wraps */}
-        <header className="sticky top-0 z-30 flex h-14 flex-nowrap items-center justify-between gap-2 overflow-visible border-b border-white/10 bg-[#0E1116] px-3 sm:px-4">
-          <div className="flex min-w-0 flex-nowrap items-center gap-2 sm:gap-3">
+        <header className="sticky top-0 z-30 flex h-14 flex-nowrap items-center justify-between gap-1 overflow-visible border-b border-white/10 bg-[#0E1116] px-1.5 sm:gap-2 sm:px-4">
+          <div className="flex min-w-0 flex-nowrap items-center gap-1 sm:gap-3">
             <button
               type="button"
               onClick={() => {
@@ -753,10 +754,12 @@ export default function App() {
                 setJumpTarget(null);
                 setSubmitError(null);
               }}
-              className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left"
+              aria-label="PullLint home"
+              title="PullLint home"
+              className="flex h-10 w-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-left sm:h-auto sm:w-auto sm:justify-start"
             >
               <BrandMark />
-              <div className="flex items-baseline gap-2">
+              <div className="hidden items-baseline gap-2 sm:flex">
                 <span className="font-display text-base font-bold tracking-tight text-ink">
                   PullLint
                 </span>
@@ -775,7 +778,9 @@ export default function App() {
                 type="button"
                 onClick={() => setWorkspaceMode("review")}
                 aria-current={workspaceMode === "review" ? "page" : undefined}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                aria-label="Review"
+                title="Review"
+                className={`inline-flex h-10 w-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
                   workspaceMode === "review"
                     ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                     : "text-ink-muted hover:text-ink"
@@ -786,13 +791,15 @@ export default function App() {
                     workspaceMode === "review" ? "text-[#3DDC97]" : "text-ink-faint"
                   }`}
                 />
-                <span>Review</span>
+                <span className="hidden sm:inline">Review</span>
               </button>
               <button
                 type="button"
                 onClick={() => setWorkspaceMode("sniper")}
                 aria-current={workspaceMode === "sniper" ? "page" : undefined}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                aria-label="Sniper"
+                title="Sniper"
+                className={`inline-flex h-10 w-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
                   workspaceMode === "sniper"
                     ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                     : "text-ink-muted hover:text-ink"
@@ -803,7 +810,7 @@ export default function App() {
                     workspaceMode === "sniper" ? "text-[#3DDC97]" : "text-ink-faint"
                   }`}
                 />
-                <span>Sniper</span>
+                <span className="hidden sm:inline">Sniper</span>
               </button>
             </nav>
 
@@ -811,10 +818,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={toggleHistory}
+                aria-label={`Toggle History (${totalHistoryCount})`}
                 aria-expanded={isDesktop ? historyOpen : mobileSidebarOpen}
                 aria-controls="pulllint-history-sidebar"
                 title="Toggle History sidebar (Ctrl/Cmd + B)"
-                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border text-xs font-medium transition-colors sm:h-8 sm:w-auto sm:px-2.5 ${
                   (isDesktop ? historyOpen : mobileSidebarOpen)
                     ? "border-[#3DDC97]/40 bg-[#3DDC97]/12 text-[#3DDC97] hover:bg-[#3DDC97]/20"
                     : "border-white/10 bg-[#141921] text-ink-muted hover:border-white/20 hover:text-ink"
@@ -826,14 +834,14 @@ export default function App() {
                   <PanelLeftOpen className="h-3.5 w-3.5 shrink-0" />
                 )}
                 <span className="hidden sm:inline">History</span>
-                <span className="tabular-nums rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-muted">
+                <span className="tabular-nums absolute right-0.5 top-0.5 min-w-[14px] rounded bg-[#181E27] px-1 py-px text-center font-mono text-[9px] leading-none text-ink-muted sm:static sm:min-w-0 sm:px-1.5 sm:py-0.5 sm:text-[10px]">
                   {totalHistoryCount}
                 </span>
               </button>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             {workspaceMode === "review" && (
               <div ref={toolsMenuRef} className="relative">
                 <button
@@ -843,7 +851,7 @@ export default function App() {
                   aria-label="Tools & Settings"
                   aria-expanded={showToolsMenu}
                   aria-haspopup="menu"
-                  className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                  className={`relative inline-flex h-10 w-10 items-center justify-center rounded-lg border transition-colors sm:h-8 sm:w-8 ${
                     authRequiredAlert
                       ? "border-rose-500/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/20"
                       : showToolsMenu
@@ -957,20 +965,20 @@ export default function App() {
 
             {/* GitHub Sign-In / Authenticated User Pill */}
             {authLoading ? (
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#141921] text-ink-faint">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#141921] text-ink-faint sm:h-8 sm:w-8">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               </span>
             ) : isAuthenticated && user ? (
-              <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#141921] py-1 pl-1.5 pr-1.5">
+              <div className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/10 bg-[#141921] p-0 sm:gap-1.5 sm:py-1 sm:pl-1.5 sm:pr-1.5">
                 {user.avatar_url && !avatarFailed ? (
                   <img
                     src={user.avatar_url}
                     alt={`${user.username} avatar`}
                     onError={() => setAvatarFailed(true)}
-                    className="h-5 w-5 rounded-full border border-white/15 object-cover"
+                    className="hidden h-5 w-5 rounded-full border border-white/15 object-cover sm:block"
                   />
                 ) : (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#3DDC97]/20 text-[10px] font-semibold text-[#3DDC97]">
+                  <span className="hidden h-5 w-5 items-center justify-center rounded-full bg-[#3DDC97]/20 text-[10px] font-semibold text-[#3DDC97] sm:flex">
                     {userInitial}
                   </span>
                 )}
@@ -982,7 +990,7 @@ export default function App() {
                   onClick={() => void handleLogout()}
                   aria-label="Sign out"
                   title="Sign out"
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-muted transition-colors hover:bg-[#181E27] hover:text-[#FF6B6B]"
+                  className="inline-flex h-10 w-10 items-center justify-center gap-1 whitespace-nowrap rounded text-[11px] font-medium text-ink-muted transition-colors hover:bg-[#181E27] hover:text-[#FF6B6B] sm:h-auto sm:w-auto sm:px-1.5 sm:py-0.5"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span className="hidden xl:inline">Sign out</span>
@@ -992,7 +1000,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={loginWithGitHub}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#3DDC97]/40 bg-[#3DDC97]/12 px-2.5 text-xs font-medium text-[#3DDC97] transition-colors hover:bg-[#3DDC97]/20"
+                aria-label="Sign in with GitHub"
+                title="Sign in with GitHub"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#3DDC97]/40 bg-[#3DDC97]/12 text-xs font-medium text-[#3DDC97] transition-colors hover:bg-[#3DDC97]/20 sm:h-8 sm:w-auto sm:px-2.5"
               >
                 <Github className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden sm:inline">Sign in with GitHub</span>
@@ -1003,7 +1013,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={openNewReview}
-                className="hover-lift inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#3DDC97] px-3 text-xs font-semibold text-[#0A1410] hover:bg-[#52E3A4]"
+                aria-label="New Review"
+                title="New Review"
+                className="hover-lift inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#3DDC97] text-xs font-semibold text-[#0A1410] hover:bg-[#52E3A4] sm:h-8 sm:w-auto sm:px-3"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">New Review</span>
@@ -1203,8 +1215,9 @@ export default function App() {
                 )}
               </div>
             ) : (
-              <div className="min-h-[calc(100vh-3.5rem)]">
-                <div className="mx-auto max-w-6xl px-4 py-10 sm:px-8 sm:py-12">
+              <div className="relative min-h-[calc(100vh-3.5rem)] w-full overflow-x-clip">
+                <HeroDotGrid />
+                <div className="relative z-10 mx-auto max-w-6xl px-4 py-10 sm:px-8 sm:py-12">
                   {/* Focal hero: Headline + URL/Diff input directly underneath; Sample preview on right */}
                   <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
                     <div className="animate-fade-up space-y-5">

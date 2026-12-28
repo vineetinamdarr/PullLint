@@ -64,6 +64,27 @@
   background-color: #0E1116;
 }
 
+.hero-dot-grid-mask {
+  -webkit-mask-image: radial-gradient(
+    ellipse 82% 76% at 50% 34%,
+    #000 18%,
+    rgba(0, 0, 0, 0.55) 56%,
+    transparent 94%
+  );
+  mask-image: radial-gradient(
+    ellipse 82% 76% at 50% 34%,
+    #000 18%,
+    rgba(0, 0, 0, 0.55) 56%,
+    transparent 94%
+  );
+}
+
+.hero-dot-grid-static {
+  background-image: radial-gradient(circle, #2A313C 1px, transparent 1.25px);
+  background-size: 28px 28px;
+  background-position: 14px 14px;
+}
+
 @keyframes diff-callout-enter {
   from {
     opacity: 0;

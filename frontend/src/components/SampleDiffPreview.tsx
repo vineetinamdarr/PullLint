@@ -121,7 +121,7 @@ export function SampleDiffPreview({ onTrySample, disabled = false }: SampleDiffP
         {PREVIEW_LINES.map((line) => (
           <div key={line.num}>
             <div
-              className={`flex items-start px-2.5 py-0.5 ${
+              className={`flex items-start overflow-x-auto px-2.5 py-0.5 sm:overflow-x-visible ${
                 line.gutter === "+"
                   ? "bg-[#3DDC97]/[0.06]"
                   : line.gutter === "-"
@@ -144,7 +144,7 @@ export function SampleDiffPreview({ onTrySample, disabled = false }: SampleDiffP
                 {line.gutter}
               </span>
               <span
-                className={`min-w-0 flex-1 break-all ${
+                className={`min-w-0 flex-1 whitespace-nowrap pr-2 sm:whitespace-normal sm:break-all sm:pr-0 ${
                   line.gutter === "-"
                     ? "text-ink-faint line-through decoration-[#FF6B6B]/40"
                     : "text-ink"
