@@ -36,12 +36,13 @@ import {
 } from "./api/client";
 import { AuditDrawer } from "./components/AuditDrawer";
 import { CipherReveal } from "./components/CipherReveal";
+import { CircuitFlash } from "./components/CircuitFlash";
 import { DiffViewer } from "./components/DiffViewer";
-import { FallingRays } from "./components/FallingRays";
 import { FindingsList } from "./components/FindingsList";
 import { GlitchText } from "./components/GlitchText";
 import { InputPanel } from "./components/InputPanel";
 import Magnet from "./components/Magnet";
+import { PipelineStrip } from "./components/PipelineStrip";
 import { Sidebar } from "./components/Sidebar";
 import { SniperView } from "./components/SniperView";
 import StrokeText from "./components/StrokeText";
@@ -703,17 +704,20 @@ export default function App() {
     : 0;
 
   const userInitial = user?.username?.slice(0, 1).toUpperCase() || "G";
+  const showCircuitBackground =
+    (workspaceMode === "review" && !activeReview && !detailLoading) ||
+    (workspaceMode === "sniper" && !isAuthenticated);
 
   return (
-    <div className="relative min-h-screen bg-[#05070a] text-ink">
-      <FallingRays
-        rayWidth={0.0065}
-        motionBlur={0.4}
-        stagger={0.125}
-        color1="#0068ff"
-        color2="#00ffba"
-        className="fixed inset-0 z-0 opacity-75"
-      />
+    <div className="relative min-h-screen bg-[#06090d] text-ink">
+      {showCircuitBackground ? (
+        <CircuitFlash />
+      ) : (
+        <div
+          aria-hidden="true"
+          className="bg-precision-grid pointer-events-none fixed inset-0 z-0 bg-[#06090d]"
+        />
+      )}
       <div className="relative z-10 flex min-h-screen flex-col">
         {/* Top header bar */}
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 backdrop-blur-sm sm:px-4">
@@ -1174,7 +1178,7 @@ export default function App() {
                 )}
               </div>
             ) : (
-              <div className="bg-engineering-grid min-h-[calc(100vh-3.5rem)]">
+              <div className="min-h-[calc(100vh-3.5rem)]">
                 <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-14">
                   <div className="animate-fade-up max-w-2xl">
                     <div className="group inline-flex max-w-full items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[10px] font-medium text-emerald-300 transition-colors hover:border-emerald-400/50 sm:text-[11px]">
@@ -1211,32 +1215,36 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="animate-fade-up-delay-2 mt-6 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3">
-                    {ENGINE_SPECS.map((spec) => (
-                      <div key={spec.label} className="bg-surface/90 px-4 py-3.5">
-                        <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                          {spec.label}
+                  <div className="animate-fade-up-delay-2 mt-6 space-y-5">
+                    <PipelineStrip />
+
+                    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 backdrop-blur-md sm:grid-cols-3">
+                      {ENGINE_SPECS.map((spec) => (
+                        <div key={spec.label} className="bg-[#0b1015]/90 px-4 py-3.5">
+                          <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
+                            {spec.label}
+                          </div>
+                          <div className="mt-1.5 flex items-center justify-start">
+                            <StrokeText
+                              text={spec.value}
+                              fontSize={26}
+                              fontWeight={700}
+                              letterSpacing={-0.5}
+                              strokeColor="#34d399"
+                              fillColor="#e6ebf2"
+                              strokeWidth={1.2}
+                              fillMode="wipe"
+                              trigger="mount"
+                              hoverRedraw={true}
+                              className="spec-stroke-text"
+                            />
+                          </div>
+                          <div className="mt-1 font-mono text-[11px] text-ink-muted">
+                            {spec.detail}
+                          </div>
                         </div>
-                        <div className="mt-1.5 flex items-center justify-start">
-                          <StrokeText
-                            text={spec.value}
-                            fontSize={26}
-                            fontWeight={700}
-                            letterSpacing={-0.5}
-                            strokeColor="#34d399"
-                            fillColor="#e6ebf2"
-                            strokeWidth={1.2}
-                            fillMode="wipe"
-                            trigger="mount"
-                            hoverRedraw={true}
-                            className="spec-stroke-text"
-                          />
-                        </div>
-                        <div className="mt-1 font-mono text-[11px] text-ink-muted">
-                          {spec.detail}
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>

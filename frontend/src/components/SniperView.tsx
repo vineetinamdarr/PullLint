@@ -43,6 +43,7 @@ import { formatRelativeTime } from "../utils/format";
 import { BriefingDrawer } from "./BriefingDrawer";
 import { CipherReveal } from "./CipherReveal";
 import { GlitchText } from "./GlitchText";
+import { PipelineStrip } from "./PipelineStrip";
 import StrokeText from "./StrokeText";
 
 interface SniperViewProps {
@@ -54,20 +55,80 @@ interface SniperViewProps {
 type FitFilter = "all" | "high" | "moderate" | "low";
 type StatusFilter = "all" | "untracked" | TrackedIssueStatus;
 
-const FIT_BADGE_META: Record<GSoCFitLabel, { badgeClass: string; barClass: string }> = {
+const FIT_BADGE_META: Record<
+  GSoCFitLabel,
+  { badgeClass: string; barClass: string; dialColor: string; trackColor: string }
+> = {
   "High Fit": {
-    badgeClass: "border-emerald-500/35 bg-emerald-500/15 text-emerald-300",
+    badgeClass: "border-emerald-500/35 bg-emerald-500/12 text-emerald-300",
     barClass: "bg-emerald-400",
+    dialColor: "#10b981",
+    trackColor: "rgba(16, 185, 129, 0.16)",
   },
   Moderate: {
-    badgeClass: "border-amber-500/35 bg-amber-500/15 text-amber-300",
+    badgeClass: "border-amber-500/35 bg-amber-500/12 text-amber-300",
     barClass: "bg-amber-400",
+    dialColor: "#f59e0b",
+    trackColor: "rgba(245, 158, 11, 0.16)",
   },
   "Low / Risky": {
-    badgeClass: "border-rose-500/35 bg-rose-500/15 text-rose-300",
-    barClass: "bg-rose-400",
+    badgeClass: "border-slate-500/35 bg-slate-500/12 text-rose-300",
+    barClass: "bg-rose-400/85",
+    dialColor: "#fb7185",
+    trackColor: "rgba(148, 163, 184, 0.2)",
   },
 };
+
+function ScoreDial({
+  score,
+  dialColor,
+  trackColor,
+}: {
+  score: number;
+  dialColor: string;
+  trackColor: string;
+}) {
+  const clamped = Math.max(0, Math.min(100, score));
+  const r = 15;
+  const circumference = 2 * Math.PI * r;
+  const arcLength = (circumference * 240) / 360;
+  const filledLength = (arcLength * clamped) / 100;
+
+  return (
+    <svg
+      width="36"
+      height="36"
+      viewBox="0 0 40 40"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <g transform="rotate(150 20 20)">
+        <circle
+          cx="20"
+          cy="20"
+          r={r}
+          fill="none"
+          stroke={trackColor}
+          strokeWidth="3.2"
+          strokeDasharray={`${arcLength} ${circumference}`}
+          strokeLinecap="round"
+        />
+        <circle
+          cx="20"
+          cy="20"
+          r={r}
+          fill="none"
+          stroke={dialColor}
+          strokeWidth="3.2"
+          strokeDasharray={`${filledLength} ${circumference}`}
+          strokeLinecap="round"
+          className="transition-[stroke-dasharray] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        />
+      </g>
+      <circle cx="20" cy="20" r="2.2" fill={dialColor} opacity="0.85" />
+    </svg>
+  );
+}
 
 const STATUS_OPTIONS: Array<{ value: TrackedIssueStatus; label: string; activeClass: string }> = [
   {
@@ -394,7 +455,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
 
   if (!isAuthenticated) {
     return (
-      <div className="bg-engineering-grid min-h-[calc(100vh-3.5rem)]">
+      <div className="min-h-[calc(100vh-3.5rem)]">
         <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-16">
           <div className="animate-fade-up max-w-2xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[10px] font-medium text-emerald-300 sm:text-[11px]">
@@ -437,30 +498,34 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
             </div>
           </div>
 
-          <div className="animate-fade-up-delay-2 mt-6 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 backdrop-blur-md sm:grid-cols-3">
-            {SNIPER_SPECS.map((spec) => (
-              <div key={spec.label} className="bg-[#0b1015]/[0.88] px-5 py-4">
-                <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                  {spec.label}
+          <div className="animate-fade-up-delay-2 mt-6 space-y-5">
+            <PipelineStrip />
+
+            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 backdrop-blur-md sm:grid-cols-3">
+              {SNIPER_SPECS.map((spec) => (
+                <div key={spec.label} className="bg-[#0b1015]/[0.88] px-5 py-4">
+                  <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
+                    {spec.label}
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-start">
+                    <StrokeText
+                      text={spec.value}
+                      fontSize={24}
+                      fontWeight={700}
+                      letterSpacing={-0.5}
+                      strokeColor="#34d399"
+                      fillColor="#e6ebf2"
+                      strokeWidth={1.2}
+                      fillMode="wipe"
+                      trigger="mount"
+                      hoverRedraw={true}
+                      className="spec-stroke-text"
+                    />
+                  </div>
+                  <div className="mt-1 font-mono text-[11px] text-ink-muted">{spec.detail}</div>
                 </div>
-                <div className="mt-1.5 flex items-center justify-start">
-                  <StrokeText
-                    text={spec.value}
-                    fontSize={24}
-                    fontWeight={700}
-                    letterSpacing={-0.5}
-                    strokeColor="#34d399"
-                    fillColor="#e6ebf2"
-                    strokeWidth={1.2}
-                    fillMode="wipe"
-                    trigger="mount"
-                    hoverRedraw={true}
-                    className="spec-stroke-text"
-                  />
-                </div>
-                <div className="mt-1 font-mono text-[11px] text-ink-muted">{spec.detail}</div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -896,7 +961,7 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
             </div>
           ) : (
             <ul className="space-y-4">
-              {visibleIssues.map((issue) => {
+              {visibleIssues.map((issue, idx) => {
                 const fitMeta = FIT_BADGE_META[issue.fit_label];
                 const bd = issue.gsoc_breakdown;
                 const isExpanded = Boolean(expandedScores[issue.issue_url]);
@@ -933,12 +998,13 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                 return (
                   <li
                     key={issue.issue_url}
-                    className={`rounded-xl border bg-[#0b1015]/[0.88] shadow-panel backdrop-blur-md transition-colors ${
+                    style={{ animationDelay: `${Math.min(idx * 45, 360)}ms` }}
+                    className={`animate-list-item rounded-xl border bg-[#0b1015]/[0.92] shadow-panel transition-colors ${
                       issue.status === "dismissed"
-                        ? "border-white/10 opacity-65"
+                        ? "border-white/[0.08] opacity-65"
                         : issue.status === "working"
                         ? "border-emerald-400/40"
-                        : "border-white/10 hover:border-white/20"
+                        : "border-white/[0.09] hover:border-white/20"
                     }`}
                   >
                     <div className="space-y-3.5 p-5">
@@ -994,14 +1060,19 @@ export function SniperView({ isAuthenticated, authLoading, onLoginWithGitHub }: 
                           )}
                         </div>
 
-                        {/* GSoC-Friendly Score Badge + Expand Toggle */}
+                        {/* GSoC-Friendly Score Instrument Dial + Expand Toggle */}
                         <button
                           type="button"
                           onClick={() => toggleScoreBreakdown(issue.issue_url)}
                           aria-expanded={isExpanded}
-                          className={`inline-flex shrink-0 items-center gap-2.5 self-start rounded-lg border px-3 py-1.5 text-left transition-all hover:brightness-110 ${fitMeta.badgeClass}`}
+                          className={`inline-flex shrink-0 items-center gap-2.5 self-start rounded-lg border px-2.5 py-1.5 text-left transition-all hover:brightness-110 ${fitMeta.badgeClass}`}
                         >
-                          <div className="flex flex-col">
+                          <ScoreDial
+                            score={issue.gsoc_score}
+                            dialColor={fitMeta.dialColor}
+                            trackColor={fitMeta.trackColor}
+                          />
+                          <div className="flex flex-col pr-0.5">
                             <div className="tabular-nums font-display text-base font-bold leading-tight">
                               {issue.gsoc_score}
                               <span className="ml-0.5 font-mono text-[10px] font-normal opacity-75">

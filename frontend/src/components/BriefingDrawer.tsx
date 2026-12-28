@@ -4,7 +4,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  Loader2,
   RefreshCw,
   Sparkles,
   Wrench,
@@ -225,16 +224,19 @@ export function BriefingDrawer({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5">
           {loading ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-              <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-ink">
-                  Generating 5-bullet contributor cheat sheet...
-                </p>
-                <p className="text-[11px] text-ink-faint">
-                  Reading the repository file tree and issue context with Gemini.
-                </p>
+            <div className="flex flex-col items-center justify-center gap-4 py-16 text-center">
+              <div
+                role="status"
+                aria-label="Generating briefing"
+                className="flex items-center gap-2 rounded-full border border-white/10 bg-[#06090d]/90 px-4 py-2.5"
+              >
+                <span className="thinking-dot h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" />
+                <span className="thinking-dot h-2 w-2 rounded-full bg-teal-300 shadow-[0_0_8px_rgba(45,212,191,0.65)]" />
+                <span className="thinking-dot h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(6,182,212,0.7)]" />
               </div>
+              <p className="font-mono text-[11px] tracking-wide text-ink-muted">
+                Analyzing repo tree & issue context...
+              </p>
             </div>
           ) : isUnconfigured ? (
             <div className="space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/[0.07] p-4">
