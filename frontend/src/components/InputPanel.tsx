@@ -30,6 +30,7 @@ interface InputPanelProps {
     useBackgroundJob: boolean
   ) => Promise<void>;
   compact?: boolean;
+  showSampleButton?: boolean;
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -51,6 +52,7 @@ export function InputPanel({
   onSubmitGithub,
   onSubmitDiff,
   compact = false,
+  showSampleButton = true,
 }: InputPanelProps) {
   const [mode, setMode] = useState<InputMode>("github");
   const [prUrl, setPrUrl] = useState("");
@@ -142,14 +144,16 @@ export function InputPanel({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={handleLoadSample}
-          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-ink-muted underline-offset-4 transition-colors hover:text-[#3DDC97] hover:underline"
-        >
-          <FlaskConical className="h-3.5 w-3.5 shrink-0 text-[#3DDC97]" />
-          <span>Load Sample Diff</span>
-        </button>
+        {showSampleButton && (
+          <button
+            type="button"
+            onClick={handleLoadSample}
+            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-ink-muted underline-offset-4 transition-colors hover:text-[#3DDC97] hover:underline"
+          >
+            <FlaskConical className="h-3.5 w-3.5 shrink-0 text-[#3DDC97]" />
+            <span>Load Sample Diff</span>
+          </button>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className={compact ? "space-y-4 p-4" : "space-y-4 p-5"}>

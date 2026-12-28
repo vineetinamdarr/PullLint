@@ -96,11 +96,11 @@ export function Sidebar({
       </div>
 
       {/* Scope indicator + optional one-click Claim banner */}
-      <div className="border-b border-line px-3 py-2">
-        <div className="flex items-center justify-between font-mono text-[10px] text-ink-faint">
+      <div className="border-b border-white/10 px-3 py-2">
+        <div className="flex items-center justify-between text-[11px] text-ink-faint">
           <span>{isAuthenticated ? "Account DB · Synced" : "Guest · Local browser only"}</span>
           {!isAuthenticated && (
-            <span className="rounded border border-line bg-canvas px-1.5 py-px text-[9px] text-ink-muted">
+            <span className="rounded border border-white/10 bg-[#0E1116] px-1.5 py-px text-[10px] text-ink-muted">
               localStorage
             </span>
           )}

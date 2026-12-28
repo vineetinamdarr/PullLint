@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { AlertTriangle, ArrowRight, ShieldAlert } from "lucide-react";
 
 interface SampleDiffPreviewProps {
@@ -13,7 +14,7 @@ interface PreviewLine {
     rule: string;
     severity: "critical" | "warning";
     text: string;
-    delay: string;
+    delayMs: number;
   };
 }
 
@@ -31,7 +32,7 @@ const PREVIEW_LINES: PreviewLine[] = [
       rule: "SCR004",
       severity: "critical",
       text: "Hardcoded secret detected — move to env var",
-      delay: "220ms",
+      delayMs: 360,
     },
   },
   {
@@ -42,7 +43,7 @@ const PREVIEW_LINES: PreviewLine[] = [
       rule: "SEC001",
       severity: "critical",
       text: "eval() executes untrusted input",
-      delay: "620ms",
+      delayMs: 920,
     },
   },
   {
@@ -53,21 +54,35 @@ const PREVIEW_LINES: PreviewLine[] = [
       rule: "SEC004",
       severity: "warning",
       text: "TLS certificate verification disabled",
-      delay: "1020ms",
+      delayMs: 1480,
     },
   },
 ];
 
 export function SampleDiffPreview({ onTrySample, disabled = false }: SampleDiffPreviewProps) {
+  const [scanComplete, setScanComplete] = useState(false);
+
+  useEffect(() => {
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setScanComplete(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setScanComplete(true), 1920);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   return (
     <button
       type="button"
       onClick={onTrySample}
       disabled={disabled}
-      className="group block w-full overflow-hidden rounded-xl border border-white/10 bg-[#141921] text-left shadow-panel transition-colors hover:border-[#3DDC97]/45 disabled:opacity-60"
+      className="group block w-full overflow-hidden rounded-xl border border-white/10 bg-[#141921] text-left transition-colors hover:border-[#3DDC97]/45 disabled:opacity-60"
     >
       {/* Window header */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#181E27] px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-[#FF6B6B]/85" />
           <span className="h-2 w-2 rounded-full bg-[#F2B84B]/85" />
@@ -76,13 +91,33 @@ export function SampleDiffPreview({ onTrySample, disabled = false }: SampleDiffP
             backend/payments/checkout.py
           </span>
         </div>
-        <span className="shrink-0 rounded border border-[#FF6B6B]/35 bg-[#FF6B6B]/12 px-2 py-0.5 font-mono text-[11px] font-medium text-[#FF6B6B]">
-          2 crit · 1 warn
+
+        <span
+          className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+            scanComplete
+              ? "border-[#FF6B6B]/35 bg-[#FF6B6B]/12 text-[#FF6B6B]"
+              : "border-[#3DDC97]/35 bg-[#3DDC97]/12 text-[#3DDC97]"
+          }`}
+        >
+          {scanComplete ? (
+            <>
+              <span className="font-mono">2</span> crit · <span className="font-mono">1</span> warn
+            </>
+          ) : (
+            "Scanning..."
+          )}
         </span>
       </div>
 
-      {/* Diff lines + animated callouts */}
-      <div className="divide-y divide-white/[0.04] bg-[#0B0E13] py-2 font-mono text-[12px] leading-relaxed">
+      {/* Diff lines + sequential scan beam & callouts */}
+      <div className="relative overflow-hidden bg-[#0B0E13] py-2 font-mono text-[12px] leading-relaxed">
+        {!scanComplete && (
+          <div
+            aria-hidden="true"
+            className="scan-beam pointer-events-none absolute inset-x-0 top-0 z-10 h-px bg-[#3DDC97] shadow-[0_0_12px_2px_rgba(61,220,151,0.55)]"
+          />
+        )}
+
         {PREVIEW_LINES.map((line) => (
           <div key={line.num}>
             <div
@@ -110,7 +145,9 @@ export function SampleDiffPreview({ onTrySample, disabled = false }: SampleDiffP
               </span>
               <span
                 className={`min-w-0 flex-1 break-all ${
-                  line.gutter === "-" ? "text-ink-faint line-through decoration-[#FF6B6B]/40" : "text-ink"
+                  line.gutter === "-"
+                    ? "text-ink-faint line-through decoration-[#FF6B6B]/40"
+                    : "text-ink"
                 }`}
               >
                 {line.code}
@@ -119,7 +156,7 @@ export function SampleDiffPreview({ onTrySample, disabled = false }: SampleDiffP
 
             {line.callout && (
               <div
-                style={{ animationDelay: line.callout.delay }}
+                style={{ animationDelay: `${line.callout.delayMs}ms` }}
                 className={`diff-callout-enter mx-3 mb-2 mt-1 flex items-start gap-2 rounded-md border px-2.5 py-1.5 font-sans text-[12px] leading-snug ${
                   line.callout.severity === "critical"
                     ? "border-[#FF6B6B]/35 bg-[#FF6B6B]/10 text-[#FFD4D4]"
@@ -150,8 +187,8 @@ export function SampleDiffPreview({ onTrySample, disabled = false }: SampleDiffP
       </div>
 
       {/* Footer CTA */}
-      <div className="flex items-center justify-between border-t border-white/10 bg-[#141921] px-3.5 py-2.5 text-xs">
-        <span className="text-ink-muted">No sign-in required for sample scan</span>
+      <div className="flex items-center justify-between border-t border-white/10 px-3.5 py-2.5 text-xs">
+        <span className="text-ink-muted">No sign-in required</span>
         <span className="inline-flex items-center gap-1 font-medium text-[#3DDC97] transition-transform group-hover:translate-x-0.5">
           <span>Try sample diff</span>
           <ArrowRight className="h-3.5 w-3.5" />

@@ -2,8 +2,6 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import {
   AlertCircle,
   ArrowRight,
-  BookmarkCheck,
-  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronUp,
@@ -33,6 +31,7 @@ import {
   trackSniperIssue,
   updateTrackedIssueStatus,
 } from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import type {
   GSoCFitLabel,
   RepoMetrics,
@@ -43,10 +42,6 @@ import type {
 } from "../types/review";
 import { formatRelativeTime } from "../utils/format";
 import { BriefingDrawer } from "./BriefingDrawer";
-import { CipherReveal } from "./CipherReveal";
-import { GlitchText } from "./GlitchText";
-import { PipelineStrip } from "./PipelineStrip";
-import StrokeText from "./StrokeText";
 
 interface SniperViewProps {
   isAuthenticated: boolean;
@@ -56,70 +51,128 @@ interface SniperViewProps {
 }
 
 type FitFilter = "all" | "high" | "moderate" | "low";
-type StatusFilter = "all" | "untracked" | TrackedIssueStatus;
+type WorkflowStage = "new" | "working" | "pr_opened" | "merged" | "dismissed";
+type StatusFilter = "all" | "untracked" | WorkflowStage;
+
+const WORKFLOW_OPTIONS: Array<{ value: WorkflowStage; label: string }> = [
+  { value: "new", label: "New" },
+  { value: "working", label: "Working" },
+  { value: "pr_opened", label: "PR Opened" },
+  { value: "merged", label: "Merged" },
+  { value: "dismissed", label: "Dismissed" },
+];
 
 const FIT_BADGE_META: Record<
   GSoCFitLabel,
   { badgeClass: string; barClass: string; dialColor: string; trackColor: string }
 > = {
   "High Fit": {
-    badgeClass: "border-[#3DDC97]/35 bg-[#3DDC97]/12 text-[#3DDC97]",
+    badgeClass: "border-[#3DDC97]/35 bg-[#3DDC97]/10 text-[#3DDC97]",
     barClass: "bg-[#3DDC97]",
     dialColor: "#3DDC97",
     trackColor: "rgba(61, 220, 151, 0.18)",
   },
   Moderate: {
-    badgeClass: "border-[#F2B84B]/35 bg-[#F2B84B]/12 text-[#F2B84B]",
+    badgeClass: "border-[#F2B84B]/35 bg-[#F2B84B]/10 text-[#F2B84B]",
     barClass: "bg-[#F2B84B]",
     dialColor: "#F2B84B",
     trackColor: "rgba(242, 184, 75, 0.18)",
   },
   "Low / Risky": {
-    badgeClass: "border-[#FF6B6B]/35 bg-[#FF6B6B]/12 text-[#FF6B6B]",
+    badgeClass: "border-[#FF6B6B]/35 bg-[#FF6B6B]/10 text-[#FF6B6B]",
     barClass: "bg-[#FF6B6B]",
     dialColor: "#FF6B6B",
     trackColor: "rgba(255, 107, 107, 0.18)",
   },
 };
 
-const STATUS_OPTIONS: Array<{ value: TrackedIssueStatus; label: string; activeClass: string }> = [
-  {
-    value: "new",
-    label: "New",
-    activeClass: "bg-[#62B6FF]/15 text-[#8AC9FF] ring-1 ring-[#62B6FF]/35",
-  },
-  {
-    value: "working",
-    label: "Working",
-    activeClass: "bg-[#3DDC97]/15 text-[#3DDC97] ring-1 ring-[#3DDC97]/35",
-  },
-  {
-    value: "dismissed",
-    label: "Dismissed",
-    activeClass: "bg-white/10 text-ink-muted ring-1 ring-white/20",
-  },
-];
-
-const SNIPER_SPECS = [
-  { label: "Noise Filter", value: "Auto-skip", detail: "Assigned issues, linked PRs & claim comments" },
-  { label: "Fit Dial", value: "0–100 pts", detail: "Activity, response time, unclaimed & scope" },
-  { label: "Cheat Sheet", value: "5 bullets", detail: "File tree + Gemini briefing on demand" },
-];
-
 const SKIP_FILTER_RULES = [
   {
     label: "Already assigned",
-    detail: "Issues with an active assignee are skipped so you avoid duplicate work.",
+    detail: "Issues with an active assignee are skipped to avoid duplicate work.",
   },
   {
     label: "Linked open or merged PR",
-    detail: "Timeline events connected to an open or merged pull request are filtered out.",
+    detail: "Issues connected to an open or merged pull request are excluded.",
   },
   {
     label: "Claim comment detected",
-    detail: 'Non-bot comments like "I want to work on this", "can I take this", or "assign me".',
+    detail: 'Non-bot comments like "I want to work on this" or "assign me" are filtered out.',
   },
 ];
+
+// Clearly-labeled sample preview shown only to signed-out visitors
+const PREVIEW_ISSUES: Array<{
+  repo: string;
+  number: number;
+  title: string;
+  updated: string;
+  comments: number;
+  score: number;
+  fit: GSoCFitLabel;
+  label: string;
+}> = [
+  {
+    repo: "fastapi/fastapi",
+    number: 12481,
+    title: "Support custom response_model validation errors in OpenAPI 3.1 schema generation",
+    updated: "3h ago",
+    comments: 2,
+    score: 88,
+    fit: "High Fit",
+    label: "good first issue",
+  },
+  {
+    repo: "encode/httpx",
+    number: 3419,
+    title: "Preserve query param ordering when merging base_url with relative request URLs",
+    updated: "9h ago",
+    comments: 1,
+    score: 79,
+    fit: "High Fit",
+    label: "bug",
+  },
+  {
+    repo: "pydantic/pydantic",
+    number: 10942,
+    title: "Improve error message when Field(frozen=True) conflicts with model_validator",
+    updated: "1d ago",
+    comments: 4,
+    score: 64,
+    fit: "Moderate",
+    label: "help wanted",
+  },
+];
+
+function stageStorageKey(userId: number | null): string {
+  return `pulllint:sniper-stages:v1:${userId ?? "anon"}`;
+}
+
+function readStageOverrides(userId: number | null): Record<string, WorkflowStage> {
+  if (typeof window === "undefined" || userId === null) return {};
+  try {
+    const raw = window.localStorage.getItem(stageStorageKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, WorkflowStage>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStageOverrides(
+  userId: number | null,
+  overrides: Record<string, WorkflowStage>
+): void {
+  if (typeof window === "undefined" || userId === null) return;
+  try {
+    window.localStorage.setItem(stageStorageKey(userId), JSON.stringify(overrides));
+  } catch {
+    // Ignore storage failures.
+  }
+}
 
 function ScoreDial({
   score,
@@ -131,68 +184,38 @@ function ScoreDial({
   trackColor: string;
 }) {
   const clamped = Math.max(0, Math.min(100, score));
-  const r = 13;
+  const r = 12;
   const circumference = 2 * Math.PI * r;
   const arcLength = (circumference * 240) / 360;
   const filledLength = (arcLength * clamped) / 100;
 
   return (
-    <svg width="28" height="28" viewBox="0 0 34 34" aria-hidden="true" className="shrink-0">
-      <g transform="rotate(150 17 17)">
+    <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true" className="shrink-0">
+      <g transform="rotate(150 16 16)">
         <circle
-          cx="17"
-          cy="17"
+          cx="16"
+          cy="16"
           r={r}
           fill="none"
           stroke={trackColor}
-          strokeWidth="3"
+          strokeWidth="2.8"
           strokeDasharray={`${arcLength} ${circumference}`}
           strokeLinecap="round"
         />
         <circle
-          cx="17"
-          cy="17"
+          cx="16"
+          cy="16"
           r={r}
           fill="none"
           stroke={dialColor}
-          strokeWidth="3"
+          strokeWidth="2.8"
           strokeDasharray={`${filledLength} ${circumference}`}
           strokeLinecap="round"
           className="transition-[stroke-dasharray] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
         />
       </g>
-      <circle cx="17" cy="17" r="1.9" fill={dialColor} opacity="0.9" />
+      <circle cx="16" cy="16" r="1.7" fill={dialColor} opacity="0.9" />
     </svg>
-  );
-}
-
-function MiniScoreBar({
-  label,
-  score,
-  max,
-  colorClass,
-  title,
-}: {
-  label: string;
-  score: number;
-  max: number;
-  colorClass: string;
-  title: string;
-}) {
-  const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((score / max) * 100))) : 0;
-  return (
-    <div className="flex items-center gap-2" title={title}>
-      <span className="w-[82px] shrink-0 font-mono text-[11px] text-ink-muted">{label}</span>
-      <div className="h-1.5 w-16 overflow-hidden rounded-full bg-white/10">
-        <div
-          className={`h-full rounded-full transition-[width] duration-300 ${colorClass}`}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-      <span className="tabular-nums w-8 shrink-0 text-right font-mono text-[11px] text-ink-faint">
-        {score}/{max}
-      </span>
-    </div>
   );
 }
 
@@ -202,6 +225,9 @@ export function SniperView({
   onLoginWithGitHub,
   onCheckDiff,
 }: SniperViewProps) {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+
   const [watchlists, setWatchlists] = useState<Watchlist[]>([]);
   const [selectedWatchlistId, setSelectedWatchlistId] = useState<number | null>(null);
   const [watchlistsLoading, setWatchlistsLoading] = useState(false);
@@ -215,13 +241,20 @@ export function SniperView({
 
   const [issues, setIssues] = useState<SniperIssue[]>([]);
   const [filteredNoiseCount, setFilteredNoiseCount] = useState(0);
-  const [skippedIssues, setSkippedIssues] = useState<NonNullable<SniperIssuesResponse["skipped_issues"]>>([]);
+  const [skippedIssues, setSkippedIssues] = useState<
+    NonNullable<SniperIssuesResponse["skipped_issues"]>
+  >([]);
   const [showSkippedPanel, setShowSkippedPanel] = useState(false);
   const [repoMetrics, setRepoMetrics] = useState<Record<string, RepoMetrics>>({});
-  const [repoErrors, setRepoErrors] = useState<Array<{ repo_full_name: string; error: string }>>([]);
+  const [repoErrors, setRepoErrors] = useState<Array<{ repo_full_name: string; error: string }>>(
+    []
+  );
   const [issuesLoading, setIssuesLoading] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
 
+  const [stageOverrides, setStageOverrides] = useState<Record<string, WorkflowStage>>(() =>
+    readStageOverrides(userId)
+  );
   const [fitFilter, setFitFilter] = useState<FitFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -237,6 +270,22 @@ export function SniperView({
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState<string | null>(null);
   const [briefingUnconfigured, setBriefingUnconfigured] = useState(false);
+
+  useEffect(() => {
+    setStageOverrides(readStageOverrides(userId));
+  }, [userId]);
+
+  const getEffectiveStage = useCallback(
+    (issue: SniperIssue): WorkflowStage | null => {
+      if (issue.tracked_issue_id === null) return null;
+      const override = stageOverrides[issue.issue_url];
+      if (override && issue.status === "working") {
+        return override;
+      }
+      return issue.status ?? "new";
+    },
+    [stageOverrides]
+  );
 
   const loadIssues = useCallback(async (watchlistId: number | null) => {
     setIssuesLoading(true);
@@ -366,7 +415,10 @@ export function SniperView({
     setExpandedScores((prev) => ({ ...prev, [issueUrl]: !prev[issueUrl] }));
   };
 
-  const ensureIssueTracked = async (issue: SniperIssue): Promise<SniperIssue> => {
+  const ensureIssueTracked = async (
+    issue: SniperIssue,
+    initialStatus: TrackedIssueStatus = "new"
+  ): Promise<SniperIssue> => {
     if (issue.tracked_issue_id !== null) {
       return issue;
     }
@@ -376,7 +428,7 @@ export function SniperView({
       title: issue.title,
       gsoc_score: issue.gsoc_score,
       gsoc_breakdown: issue.gsoc_breakdown as unknown as Record<string, unknown>,
-      status: "new",
+      status: initialStatus,
     });
     const updated: SniperIssue = {
       ...issue,
@@ -384,39 +436,38 @@ export function SniperView({
       status: tracked.status,
       llm_briefing: tracked.llm_briefing ?? issue.llm_briefing,
     };
-    setIssues((prev) =>
-      prev.map((row) => (row.issue_url === issue.issue_url ? updated : row))
-    );
+    setIssues((prev) => prev.map((row) => (row.issue_url === issue.issue_url ? updated : row)));
     return updated;
   };
 
-  const handleTrackIssue = async (issue: SniperIssue) => {
-    setMutatingUrl(issue.issue_url);
-    setFeedError(null);
-    try {
-      await ensureIssueTracked(issue);
-    } catch (err) {
-      setFeedError(err instanceof Error ? err.message : "Failed to track issue.");
-    } finally {
-      setMutatingUrl(null);
-    }
-  };
+  const handleChangeWorkflowStage = async (issue: SniperIssue, nextStage: WorkflowStage) => {
+    const dbStatus: TrackedIssueStatus =
+      nextStage === "pr_opened" || nextStage === "merged" ? "working" : nextStage;
 
-  const handleUpdateStatus = async (issue: SniperIssue, nextStatus: TrackedIssueStatus) => {
     setMutatingUrl(issue.issue_url);
     setFeedError(null);
     try {
-      const ensured = await ensureIssueTracked(issue);
+      const ensured = await ensureIssueTracked(issue, dbStatus);
       if (ensured.tracked_issue_id === null) return;
-      const updated = await updateTrackedIssueStatus(ensured.tracked_issue_id, nextStatus);
-      setIssues((prev) =>
-        prev.map((row) =>
-          row.issue_url === issue.issue_url ? { ...row, status: updated.status } : row
-        )
-      );
-      if (briefingIssue?.issue_url === issue.issue_url) {
-        setBriefingIssue((prev) => (prev ? { ...prev, status: updated.status } : prev));
+      if (ensured.status !== dbStatus) {
+        const updated = await updateTrackedIssueStatus(ensured.tracked_issue_id, dbStatus);
+        setIssues((prev) =>
+          prev.map((row) =>
+            row.issue_url === issue.issue_url ? { ...row, status: updated.status } : row
+          )
+        );
       }
+
+      setStageOverrides((prev) => {
+        const next = { ...prev };
+        if (nextStage === "pr_opened" || nextStage === "merged") {
+          next[issue.issue_url] = nextStage;
+        } else {
+          delete next[issue.issue_url];
+        }
+        writeStageOverrides(userId, next);
+        return next;
+      });
     } catch (err) {
       setFeedError(err instanceof Error ? err.message : "Failed to update issue status.");
     } finally {
@@ -430,13 +481,7 @@ export function SniperView({
     setBriefingLoading(true);
     setBriefingError(null);
     setBriefingUnconfigured(false);
-    if (refresh) {
-      setBriefingText(null);
-    } else if (issue.llm_briefing) {
-      setBriefingText(issue.llm_briefing);
-    } else {
-      setBriefingText(null);
-    }
+    setBriefingText(refresh ? null : issue.llm_briefing);
 
     try {
       const ensured = await ensureIssueTracked(issue);
@@ -450,9 +495,7 @@ export function SniperView({
       setBriefingCached(resp.cached);
       setIssues((prev) =>
         prev.map((row) =>
-          row.issue_url === ensured.issue_url
-            ? { ...row, llm_briefing: resp.llm_briefing }
-            : row
+          row.issue_url === ensured.issue_url ? { ...row, llm_briefing: resp.llm_briefing } : row
         )
       );
     } catch (err) {
@@ -474,22 +517,20 @@ export function SniperView({
         return false;
       if (fitFilter === "low" && issue.gsoc_score >= 50) return false;
 
-      if (statusFilter === "untracked" && issue.tracked_issue_id !== null) return false;
-      if (
-        statusFilter !== "all" &&
-        statusFilter !== "untracked" &&
-        issue.status !== statusFilter
-      ) {
+      const stage = getEffectiveStage(issue);
+      if (statusFilter === "untracked" && stage !== null) return false;
+      if (statusFilter !== "all" && statusFilter !== "untracked" && stage !== statusFilter) {
         return false;
       }
 
       if (q) {
-        const hay = `${issue.repo_full_name} #${issue.number} ${issue.title} ${issue.labels.join(" ")}`.toLowerCase();
+        const hay =
+          `${issue.repo_full_name} #${issue.number} ${issue.title} ${issue.labels.join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [fitFilter, issues, searchQuery, statusFilter]);
+  }, [fitFilter, getEffectiveStage, issues, searchQuery, statusFilter]);
 
   const highFitCount = useMemo(
     () => issues.filter((issue) => issue.gsoc_score >= 75).length,
@@ -511,260 +552,236 @@ export function SniperView({
     );
   }
 
+  // Signed-out Sniper Preview (3 realistic sample issues + Sign in CTA)
   if (!isAuthenticated) {
     return (
       <div className="min-h-[calc(100vh-3.5rem)]">
-        <div className="mx-auto max-w-5xl px-4 py-10 sm:px-8 sm:py-16">
-          <div className="animate-fade-up max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#3DDC97]/35 bg-[#3DDC97]/10 px-3 py-1 font-mono text-[11px] font-medium text-[#3DDC97]">
-              <Crosshair className="h-3.5 w-3.5 shrink-0" />
-              <GlitchText text="IssueSniper · GitHub OAuth Required" />
+        <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-14">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+            <div className="max-w-xl space-y-2.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#141921] px-2.5 py-0.5 text-[11px] font-medium text-[#3DDC97]">
+                <Crosshair className="h-3.5 w-3.5" />
+                Preview · Sample issues
+              </span>
+              <h1 className="font-display text-3xl font-bold leading-tight tracking-tight text-ink sm:text-4xl">
+                Find unclaimed issues worth your time.
+              </h1>
+              <p className="text-sm leading-relaxed text-ink-muted">
+                PullLint filters out assigned issues, linked PRs, and claim noise — then scores
+                what remains so you can pick the best one first.
+              </p>
             </div>
 
-            <h1 className="mt-4 font-display text-3xl font-bold leading-[1.08] tracking-tight text-ink sm:text-4xl lg:text-[44px]">
-              <CipherReveal text="Snipe unclaimed, high-fit issues before the crowd." />
-            </h1>
-
-            <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
-              Sign in with GitHub to unlock personal repo watchlists, 5,000 req/hr API rate limits
-              with your encrypted token, noise filtering, contributor fit scoring, and Gemini
-              briefings.
-            </p>
+            <button
+              type="button"
+              onClick={onLoginWithGitHub}
+              className="hover-lift inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#3DDC97] px-4 py-2.5 text-sm font-semibold text-[#0A1410] transition-colors hover:bg-[#52E3A4]"
+            >
+              <Github className="h-4 w-4" />
+              <span>Sign in with GitHub</span>
+            </button>
           </div>
 
-          <div className="animate-fade-up-delay-1 mt-7 rounded-xl border border-white/10 bg-[#141921] p-5 shadow-panel sm:p-6">
-            <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1.5">
-                <h2 className="font-display text-base font-semibold text-ink">
-                  Connect GitHub to launch IssueSniper
-                </h2>
-                <p className="max-w-lg text-xs leading-relaxed text-ink-muted">
-                  Anonymous visitors can keep using the{" "}
-                  <span className="font-medium text-ink">Review</span> tab with local browser
-                  history. Sniper scopes watchlists, tracked issues, and briefings strictly to your
-                  account.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onLoginWithGitHub}
-                className="hover-lift inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#3DDC97] px-4 py-2.5 text-sm font-semibold text-[#0A1410] transition-colors hover:bg-[#52E3A4]"
-              >
-                <Github className="h-4 w-4" />
-                <span>Sign in with GitHub</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="animate-fade-up-delay-2 mt-6 space-y-5">
-            <PipelineStrip />
-
-            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 sm:grid-cols-3">
-              {SNIPER_SPECS.map((spec) => (
-                <div key={spec.label} className="bg-[#141921] px-5 py-4">
-                  <div className="font-mono text-[11px] uppercase tracking-wider text-ink-faint">
-                    {spec.label}
+          <div className="mt-8 divide-y divide-white/10 border-y border-white/10">
+            {PREVIEW_ISSUES.map((sample) => {
+              const fitMeta = FIT_BADGE_META[sample.fit];
+              return (
+                <div
+                  key={`${sample.repo}#${sample.number}`}
+                  className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="line-clamp-2 text-[15px] font-semibold leading-snug text-ink">
+                      {sample.title}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted">
+                      <span className="font-mono text-ink-faint">
+                        {sample.repo}#{sample.number}
+                      </span>
+                      <span>· {sample.updated}</span>
+                      <span className="inline-flex items-center gap-1">
+                        <MessageSquare className="h-3 w-3" />
+                        <span className="font-mono">{sample.comments}</span>
+                      </span>
+                      <span className="rounded border border-white/10 px-1.5 py-px text-[11px] text-ink-muted">
+                        {sample.label}
+                      </span>
+                    </div>
                   </div>
-                  <div className="mt-1.5 flex items-center justify-start">
-                    <StrokeText
-                      text={spec.value}
-                      fontSize={24}
-                      fontWeight={700}
-                      letterSpacing={-0.5}
-                      strokeColor="#3DDC97"
-                      fillColor="#EDF1F5"
-                      strokeWidth={1.2}
-                      fillMode="wipe"
-                      trigger="mount"
-                      hoverRedraw={true}
-                      className="spec-stroke-text"
-                    />
+
+                  <div className="flex shrink-0 items-center gap-3">
+                    <div
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 ${fitMeta.badgeClass}`}
+                    >
+                      <ScoreDial
+                        score={sample.score}
+                        dialColor={fitMeta.dialColor}
+                        trackColor={fitMeta.trackColor}
+                      />
+                      <div className="leading-tight">
+                        <div className="tabular-nums font-mono text-sm font-semibold">
+                          {sample.score}/100
+                        </div>
+                        <div className="text-[11px] font-medium">{sample.fit}</div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={onLoginWithGitHub}
+                      className="rounded-md border border-white/10 px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-[#3DDC97]/40 hover:text-[#3DDC97]"
+                    >
+                      Briefing
+                    </button>
                   </div>
-                  <div className="mt-1 text-xs text-ink-muted">{spec.detail}</div>
                 </div>
-              ))}
-            </div>
+              );
+            })}
           </div>
+
+          <p className="mt-4 text-xs text-ink-faint">
+            Sample data shown above. Sign in with GitHub to add your own repo watchlists and
+            generate real Gemini briefings.
+          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-4 px-4 py-5 sm:px-6 sm:py-5">
-      {/* Actionable summary header + clickable stat pills */}
-      <div className="animate-fade-up rounded-xl border border-white/10 bg-[#141921] p-4 shadow-panel sm:px-5 sm:py-4">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Crosshair className="h-4 w-4 shrink-0 text-[#3DDC97]" />
-              <h1 className="font-display text-xl font-bold tracking-tight text-ink">
-                {summaryHeadline}
-              </h1>
-              {watchlists.length > 0 && !issuesLoading && (
-                <span className="font-mono text-xs text-ink-faint">
-                  from {issues.length} clean across {watchlists.length}{" "}
-                  {watchlists.length === 1 ? "repo" : "repos"}
-                </span>
-              )}
-            </div>
-            <p className="text-xs leading-relaxed text-ink-muted">
-              Filtered for assignments, linked PRs, and claim comments — scored on repo activity,
-              response time, and scope clarity.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="rounded-lg border border-white/10 bg-[#0E1116] px-3 py-1.5 text-center">
-              <div className="tabular-nums font-mono text-sm font-semibold leading-none text-ink">
-                {watchlists.length}
-              </div>
-              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-ink-faint">
-                Repos
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-white/10 bg-[#0E1116] px-3 py-1.5 text-center">
-              <div className="tabular-nums font-mono text-sm font-semibold leading-none text-ink">
-                {issues.length}
-              </div>
-              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-ink-faint">
-                Clean
-              </div>
-            </div>
-
-            {/* Clickable High fit pill */}
-            <button
-              type="button"
-              onClick={() => setFitFilter((prev) => (prev === "high" ? "all" : "high"))}
-              aria-pressed={fitFilter === "high"}
-              title="Filter to high-fit issues (75+)"
-              className={`rounded-lg border px-3 py-1.5 text-center transition-colors ${
-                fitFilter === "high"
-                  ? "border-[#3DDC97]/60 bg-[#3DDC97]/15 ring-1 ring-[#3DDC97]/35"
-                  : "border-white/10 bg-[#0E1116] hover:border-[#3DDC97]/40"
-              }`}
-            >
-              <div className="tabular-nums font-mono text-sm font-semibold leading-none text-[#3DDC97]">
-                {highFitCount}
-              </div>
-              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-[#3DDC97]/90">
-                High fit
-              </div>
-            </button>
-
-            {/* Clickable Skipped pill */}
-            <button
-              type="button"
-              onClick={() => setShowSkippedPanel((prev) => !prev)}
-              aria-expanded={showSkippedPanel}
-              title="Inspect why issues were skipped"
-              className={`rounded-lg border px-3 py-1.5 text-center transition-colors ${
-                showSkippedPanel
-                  ? "border-[#F2B84B]/60 bg-[#F2B84B]/15 ring-1 ring-[#F2B84B]/35"
-                  : "border-white/10 bg-[#0E1116] hover:border-[#F2B84B]/40"
-              }`}
-            >
-              <div className="tabular-nums font-mono text-sm font-semibold leading-none text-[#F2B84B]">
-                {filteredNoiseCount}
-              </div>
-              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-[#F2B84B]/90">
-                Skipped
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void loadIssues(selectedWatchlistId)}
-              disabled={issuesLoading || watchlists.length === 0}
-              className="hover-lift inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E27] px-3 py-2.5 text-xs font-medium text-ink transition-colors hover:border-[#3DDC97]/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 text-[#3DDC97] ${issuesLoading ? "animate-spin" : ""}`}
-              />
-              <span>Refresh Feed</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Expandable Skipped Noise Reason Breakdown */}
-        {showSkippedPanel && (
-          <div className="animate-fade-in mt-3.5 rounded-lg border border-[#F2B84B]/30 bg-[#0E1116] p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-[#F2B84B]">
-                {filteredNoiseCount} noisy {filteredNoiseCount === 1 ? "issue" : "issues"} filtered
-                out
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSkippedPanel(false)}
-                aria-label="Close skipped breakdown"
-                className="rounded p-0.5 text-ink-faint hover:text-ink"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            {skippedIssues.length > 0 ? (
-              <ul className="mt-2.5 space-y-1.5">
-                {skippedIssues.map((skipped, idx) => (
-                  <li
-                    key={`${skipped.issue_url ?? skipped.number ?? idx}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-white/[0.08] bg-[#141921] px-2.5 py-1.5 text-xs"
-                  >
-                    <span className="min-w-0 truncate text-ink">
-                      {skipped.repo_full_name && skipped.number
-                        ? `${skipped.repo_full_name}#${skipped.number} `
-                        : ""}
-                      {skipped.title || "Filtered issue"}
-                    </span>
-                    <span className="shrink-0 font-mono text-[11px] text-[#F2B84B]">
-                      {skipped.reason || "Noise filter matched"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {SKIP_FILTER_RULES.map((rule) => (
-                  <div
-                    key={rule.label}
-                    className="rounded-md border border-white/[0.08] bg-[#141921] px-3 py-2"
-                  >
-                    <div className="font-mono text-[11px] font-medium text-ink">{rule.label}</div>
-                    <p className="mt-0.5 text-xs leading-snug text-ink-muted">{rule.detail}</p>
-                  </div>
-                ))}
-              </div>
+    <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
+      {/* Summary header — clean flat divider instead of stacked box */}
+      <div className="flex flex-col gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="font-display text-2xl font-bold tracking-tight text-ink">
+              {summaryHeadline}
+            </h1>
+            {watchlists.length > 0 && !issuesLoading && (
+              <span className="text-xs text-ink-muted">
+                <span className="font-mono">{issues.length}</span> clean across{" "}
+                <span className="font-mono">{watchlists.length}</span>{" "}
+                {watchlists.length === 1 ? "repo" : "repos"}
+              </span>
             )}
           </div>
-        )}
+          <p className="text-xs text-ink-muted">
+            Assigned issues, linked PRs, and claim comments are filtered out automatically.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFitFilter((prev) => (prev === "high" ? "all" : "high"))}
+            aria-pressed={fitFilter === "high"}
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+              fitFilter === "high"
+                ? "border-[#3DDC97]/55 bg-[#3DDC97]/15 text-[#3DDC97]"
+                : "border-white/10 bg-[#141921] text-ink-muted hover:border-[#3DDC97]/40 hover:text-ink"
+            }`}
+          >
+            <span className="tabular-nums font-mono font-semibold text-[#3DDC97]">
+              {highFitCount}
+            </span>
+            <span>High fit</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSkippedPanel((prev) => !prev)}
+            aria-expanded={showSkippedPanel}
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+              showSkippedPanel
+                ? "border-[#F2B84B]/55 bg-[#F2B84B]/15 text-[#F2B84B]"
+                : "border-white/10 bg-[#141921] text-ink-muted hover:border-[#F2B84B]/40 hover:text-ink"
+            }`}
+          >
+            <span className="tabular-nums font-mono font-semibold text-[#F2B84B]">
+              {filteredNoiseCount}
+            </span>
+            <span>Skipped</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void loadIssues(selectedWatchlistId)}
+            disabled={issuesLoading || watchlists.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#141921] px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-[#3DDC97]/45 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-[#3DDC97] ${issuesLoading ? "animate-spin" : ""}`}
+            />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
-      {/* Split workbench */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[312px_minmax(0,1fr)]">
-        {/* Watchlist manager */}
-        <section
-          aria-label="Repository watchlists"
-          className="h-fit space-y-4 rounded-xl border border-white/10 bg-[#141921] p-4 shadow-panel"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-semibold tracking-tight text-ink">
-              Watchlists
-            </h2>
-            <span className="tabular-nums rounded-full border border-white/10 bg-[#181E27] px-2 py-0.5 font-mono text-[11px] text-ink-muted">
-              {watchlists.length}
-            </span>
+      {/* Expandable Skipped Breakdown */}
+      {showSkippedPanel && (
+        <div className="animate-fade-in rounded-lg border border-[#F2B84B]/30 bg-[#141921] p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-[#F2B84B]">
+              <span className="font-mono">{filteredNoiseCount}</span> noisy{" "}
+              {filteredNoiseCount === 1 ? "issue" : "issues"} filtered out
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowSkippedPanel(false)}
+              aria-label="Close skipped breakdown"
+              className="rounded p-0.5 text-ink-faint hover:text-ink"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
 
-          <form onSubmit={handleAddWatchlist} className="space-y-2.5">
-            <div>
-              <label
-                htmlFor="sniper-repo-input"
-                className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-ink-faint"
-              >
-                GitHub Repo
-              </label>
+          {skippedIssues.length > 0 ? (
+            <ul className="mt-3 divide-y divide-white/[0.08]">
+              {skippedIssues.map((skipped, idx) => (
+                <li
+                  key={`${skipped.issue_url ?? skipped.number ?? idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+                >
+                  <span className="min-w-0 flex-1 text-ink">
+                    {skipped.repo_full_name && skipped.number && (
+                      <span className="mr-1.5 font-mono text-ink-faint">
+                        {skipped.repo_full_name}#{skipped.number}
+                      </span>
+                    )}
+                    {skipped.title || "Filtered issue"}
+                  </span>
+                  <span className="shrink-0 text-[#F2B84B]">
+                    {skipped.reason || "Noise filter matched"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {SKIP_FILTER_RULES.map((rule) => (
+                <li key={rule.label} className="border-t border-white/10 pt-2">
+                  <div className="text-xs font-semibold text-ink">{rule.label}</div>
+                  <p className="mt-0.5 text-xs leading-snug text-ink-muted">{rule.detail}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* Split workbench */}
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[296px_minmax(0,1fr)]">
+        {/* Left: Watchlists (single source of repo-level metrics) */}
+        <aside aria-label="Repository watchlists" className="h-fit space-y-5">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-sm font-semibold text-ink">Watchlists</h2>
+              <span className="tabular-nums font-mono text-xs text-ink-faint">
+                {watchlists.length}
+              </span>
+            </div>
+
+            <form onSubmit={handleAddWatchlist} className="space-y-2.5">
               <input
                 id="sniper-repo-input"
                 type="text"
@@ -774,51 +791,44 @@ export function SniperView({
                   if (watchlistError) setWatchlistError(null);
                 }}
                 placeholder="owner/repo (e.g. fastapi/fastapi)"
+                aria-label="GitHub repository owner/repo"
                 required
-                className="w-full rounded-lg border border-white/15 bg-[#0E1116] px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-faint focus:border-[#3DDC97]/60"
+                className="w-full rounded-lg border border-white/10 bg-[#141921] px-3 py-2 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-faint focus:border-[#3DDC97]/60"
               />
-            </div>
-
-            <div>
-              <label
-                htmlFor="sniper-labels-input"
-                className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-ink-faint"
-              >
-                Labels <span className="normal-case text-ink-muted">(optional)</span>
-              </label>
               <input
                 id="sniper-labels-input"
                 type="text"
                 value={labelsInput}
                 onChange={(e) => setLabelsInput(e.target.value)}
-                placeholder="good first issue, help wanted"
-                className="w-full rounded-lg border border-white/15 bg-[#0E1116] px-3 py-2 text-xs text-ink placeholder:text-ink-faint focus:border-[#3DDC97]/60"
+                placeholder="Labels (optional, comma-separated)"
+                aria-label="Optional issue labels"
+                className="w-full rounded-lg border border-white/10 bg-[#141921] px-3 py-2 text-xs text-ink placeholder:text-ink-faint focus:border-[#3DDC97]/60"
               />
-            </div>
 
-            {watchlistError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-lg border border-[#FF6B6B]/35 bg-[#FF6B6B]/10 px-2.5 py-2 text-xs text-[#FFD4D4]"
-              >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF6B6B]" />
-                <span>{watchlistError}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={addingRepo || !repoInput.trim()}
-              className="hover-lift inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#3DDC97] px-3.5 py-2 text-xs font-semibold text-[#0A1410] transition-colors hover:bg-[#52E3A4] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {addingRepo ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Plus className="h-3.5 w-3.5" />
+              {watchlistError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-[#FF6B6B]/35 bg-[#FF6B6B]/10 px-2.5 py-2 text-xs text-[#FFD4D4]"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF6B6B]" />
+                  <span>{watchlistError}</span>
+                </div>
               )}
-              <span>Add to Watchlist</span>
-            </button>
-          </form>
+
+              <button
+                type="submit"
+                disabled={addingRepo || !repoInput.trim()}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#3DDC97] px-3.5 py-2 text-xs font-semibold text-[#0A1410] transition-colors hover:bg-[#52E3A4] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {addingRepo ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" />
+                )}
+                <span>Add to Watchlist</span>
+              </button>
+            </form>
+          </div>
 
           <div className="border-t border-white/10 pt-3">
             {watchlistsLoading && watchlists.length === 0 ? (
@@ -827,23 +837,23 @@ export function SniperView({
                 <span>Loading repos...</span>
               </div>
             ) : watchlists.length === 0 ? (
-              <p className="py-3 text-center text-xs text-ink-muted">
-                Add a repository above to fetch open, unclaimed issues.
+              <p className="py-3 text-xs text-ink-muted">
+                Add a repository above to start scanning open issues.
               </p>
             ) : (
-              <ul className="space-y-1.5">
-                <li>
+              <ul className="divide-y divide-white/[0.07]">
+                <li className="pb-1.5">
                   <button
                     type="button"
                     onClick={() => handleSelectWatchlist(null)}
-                    className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${
+                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
                       selectedWatchlistId === null
-                        ? "border-[#3DDC97]/40 bg-[#181E27] text-[#3DDC97]"
-                        : "border-transparent text-ink-muted hover:border-white/10 hover:bg-[#181E27]/60 hover:text-ink"
+                        ? "bg-[#181E27] text-[#3DDC97]"
+                        : "text-ink-muted hover:text-ink"
                     }`}
                   >
-                    <span>All Watched Repos</span>
-                    <span className="tabular-nums font-mono text-[11px] text-ink-faint">
+                    <span>All watched repos</span>
+                    <span className="tabular-nums font-mono text-xs text-ink-faint">
                       {watchlists.length}
                     </span>
                   </button>
@@ -858,27 +868,25 @@ export function SniperView({
                   return (
                     <li
                       key={wl.id}
-                      className={`group relative rounded-lg border transition-colors ${
-                        active
-                          ? "border-[#3DDC97]/40 bg-[#181E27] shadow-[inset_2px_0_0_#3DDC97]"
-                          : "border-white/[0.08] bg-[#0E1116] hover:border-white/20"
+                      className={`group relative py-1.5 ${
+                        active ? "border-l-2 border-[#3DDC97] pl-2" : ""
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => handleSelectWatchlist(wl.id)}
-                        className="w-full px-3 py-2.5 pr-9 text-left"
+                        className="w-full rounded-md px-2 py-1.5 pr-9 text-left transition-colors hover:bg-[#141921]"
                       >
                         <div className="truncate font-mono text-xs font-medium text-ink">
                           {wl.repo_full_name}
                         </div>
 
                         {wl.labels.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1">
+                          <div className="mt-1 flex flex-wrap gap-1">
                             {wl.labels.map((label) => (
                               <span
                                 key={label}
-                                className="rounded border border-white/10 bg-[#141921] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+                                className="rounded bg-[#181E27] px-1.5 py-0.5 text-[11px] text-ink-muted"
                               >
                                 {label}
                               </span>
@@ -886,39 +894,47 @@ export function SniperView({
                           </div>
                         )}
 
+                        {/* Repo-level timing metrics shown once here */}
                         {metrics && (
-                          <div className="mt-2 space-y-0.5 font-mono text-[11px] text-ink-muted">
+                          <div className="mt-1.5 space-y-0.5 text-[11px] text-ink-muted">
                             <div className="flex items-center gap-1.5">
                               <GitMerge className="h-3 w-3 shrink-0 text-[#3DDC97]" />
                               <span>
                                 Last merge{" "}
+                                <span className="font-mono text-ink">
+                                  {metrics.days_since_last_merge !== null &&
+                                  metrics.days_since_last_merge !== undefined
+                                    ? `${metrics.days_since_last_merge}d`
+                                    : "n/a"}
+                                </span>
                                 {metrics.days_since_last_merge !== null &&
-                                metrics.days_since_last_merge !== undefined
-                                  ? `${metrics.days_since_last_merge}d ago`
-                                  : "n/a"}
+                                  metrics.days_since_last_merge !== undefined &&
+                                  " ago"}
                               </span>
                             </div>
                             <div className="flex items-center gap-1.5">
                               <Clock className="h-3 w-3 shrink-0 text-[#62B6FF]" />
                               <span>
                                 Median review{" "}
-                                {metrics.median_time_to_first_review_hours !== null &&
-                                metrics.median_time_to_first_review_hours !== undefined
-                                  ? `${metrics.median_time_to_first_review_hours}h`
-                                  : "n/a"}
+                                <span className="font-mono text-ink">
+                                  {metrics.median_time_to_first_review_hours !== null &&
+                                  metrics.median_time_to_first_review_hours !== undefined
+                                    ? `${metrics.median_time_to_first_review_hours}h`
+                                    : "n/a"}
+                                </span>
                               </span>
                             </div>
                           </div>
                         )}
                       </button>
 
-                      <div className="absolute right-1.5 top-2">
+                      <div className="absolute right-1 top-3">
                         {isDeleting ? (
                           <span className="block p-1 text-ink-faint">
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           </span>
                         ) : isConfirming ? (
-                          <div className="flex items-center gap-0.5 rounded border border-[#FF6B6B]/40 bg-[#141921] px-0.5 py-0.5 shadow-lg">
+                          <div className="flex items-center gap-0.5 rounded border border-[#FF6B6B]/40 bg-[#141921] p-0.5">
                             <button
                               type="button"
                               onClick={() => void handleDeleteWatchlist(wl.id)}
@@ -942,7 +958,7 @@ export function SniperView({
                             onClick={() => setConfirmDeleteWlId(wl.id)}
                             aria-label={`Remove ${wl.repo_full_name}`}
                             title="Remove from watchlist"
-                            className="rounded p-1 text-ink-faint opacity-0 transition-opacity hover:bg-[#FF6B6B]/15 hover:text-[#FF6B6B] focus-visible:opacity-100 group-hover:opacity-100"
+                            className="rounded p-1 text-ink-faint opacity-0 transition-opacity hover:text-[#FF6B6B] focus-visible:opacity-100 group-hover:opacity-100"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -954,10 +970,10 @@ export function SniperView({
               </ul>
             )}
           </div>
-        </section>
+        </aside>
 
-        {/* Compact Scored Issue Feed */}
-        <section aria-label="Scored issue feed" className="min-w-0 space-y-3">
+        {/* Right: Minimal Scannable Issue List */}
+        <section aria-label="Scored issue feed" className="min-w-0 space-y-4">
           {repoErrors.length > 0 && (
             <div className="space-y-2">
               {repoErrors.map((err) => (
@@ -996,17 +1012,17 @@ export function SniperView({
             </div>
           )}
 
-          {/* Filter bar */}
-          <div className="flex flex-col gap-2.5 rounded-xl border border-white/10 bg-[#141921] p-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          {/* Calm single-row filter bar */}
+          <div className="flex flex-col gap-2.5 border-b border-white/10 pb-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter issues by title, label, repo..."
+                placeholder="Filter issues by title, label, or repo..."
                 aria-label="Filter sniper issues"
-                className="w-full rounded-md border border-white/10 bg-[#0E1116] py-1.5 pl-8 pr-7 text-xs text-ink placeholder:text-ink-faint focus:border-[#3DDC97]/50"
+                className="w-full rounded-lg border border-white/10 bg-[#141921] py-1.5 pl-8 pr-7 text-xs text-ink placeholder:text-ink-faint focus:border-[#3DDC97]/50"
               />
               {searchQuery && (
                 <button
@@ -1021,7 +1037,7 @@ export function SniperView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-0.5 rounded-md border border-white/10 bg-[#0E1116] p-0.5">
+              <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#141921] p-0.5">
                 {(
                   [
                     { id: "all", label: "All" },
@@ -1034,7 +1050,7 @@ export function SniperView({
                     key={tab.id}
                     type="button"
                     onClick={() => setFitFilter(tab.id)}
-                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                       fitFilter === tab.id
                         ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                         : "text-ink-muted hover:text-ink"
@@ -1045,12 +1061,12 @@ export function SniperView({
                 ))}
               </div>
 
-              <div className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#0E1116] px-2.5 py-1 text-xs">
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#141921] px-2.5 py-1.5 text-xs">
                 <Filter className="h-3.5 w-3.5 text-ink-faint" />
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-                  aria-label="Filter by tracking status"
+                  aria-label="Filter by workflow status"
                   className="bg-transparent text-xs text-ink focus:outline-none"
                 >
                   <option value="all" className="bg-[#141921] text-ink">
@@ -1059,28 +1075,23 @@ export function SniperView({
                   <option value="untracked" className="bg-[#141921] text-ink">
                     Untracked
                   </option>
-                  <option value="new" className="bg-[#141921] text-ink">
-                    New
-                  </option>
-                  <option value="working" className="bg-[#141921] text-ink">
-                    Working
-                  </option>
-                  <option value="dismissed" className="bg-[#141921] text-ink">
-                    Dismissed
-                  </option>
+                  {WORKFLOW_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-[#141921] text-ink">
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
           </div>
 
-          {/* Issue rows */}
           {issuesLoading ? (
-            <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-white/10 bg-[#141921] py-14 text-xs text-ink-muted">
+            <div className="flex flex-col items-center justify-center gap-2.5 py-14 text-xs text-ink-muted">
               <Loader2 className="h-5 w-5 animate-spin text-[#3DDC97]" />
               <span>Scanning watched repos & filtering noise...</span>
             </div>
           ) : watchlists.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/15 bg-[#141921] px-6 py-12 text-center">
+            <div className="rounded-xl border border-dashed border-white/15 px-6 py-12 text-center">
               <Crosshair className="mx-auto h-6 w-6 text-[#3DDC97]/75" />
               <p className="mt-3 font-display text-sm font-semibold text-ink">
                 No watched repositories yet
@@ -1090,52 +1101,52 @@ export function SniperView({
                 <code className="rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-xs text-ink">
                   fastapi/fastapi
                 </code>{" "}
-                in the Watchlists panel to discover unclaimed, high-fit issues.
+                to see unclaimed, high-fit issues.
               </p>
             </div>
           ) : visibleIssues.length === 0 ? (
-            <div className="rounded-xl border border-white/10 bg-[#141921] px-6 py-12 text-center">
+            <div className="py-12 text-center">
               <p className="text-sm font-medium text-ink-muted">
                 No clean issues match your current filters.
               </p>
               {filteredNoiseCount > 0 && (
                 <p className="mt-1 text-xs text-ink-faint">
-                  {filteredNoiseCount} noisy {filteredNoiseCount === 1 ? "issue was" : "issues were"}{" "}
-                  skipped (click Skipped above to inspect filter rules).
+                  <span className="font-mono">{filteredNoiseCount}</span> noisy{" "}
+                  {filteredNoiseCount === 1 ? "issue was" : "issues were"} skipped — click Skipped
+                  above for details.
                 </p>
               )}
             </div>
           ) : (
-            <ul className="space-y-2">
+            <ul className="divide-y divide-white/10 border-b border-white/10">
               {visibleIssues.map((issue, idx) => {
                 const fitMeta = FIT_BADGE_META[issue.fit_label];
                 const bd = issue.gsoc_breakdown;
                 const isExpanded = Boolean(expandedScores[issue.issue_url]);
                 const isMutating = mutatingUrl === issue.issue_url;
-                const isTracked = issue.tracked_issue_id !== null;
-                const showWorkflowStrip = isTracked && issue.status !== "dismissed";
+                const stage = getEffectiveStage(issue);
 
                 const breakdownRows = [
                   {
-                    label: "Activity / Recent Merges",
+                    label: "Activity / Recent merges",
                     score: bd.active_repo_score,
                     max: bd.active_repo_max,
                     detail: bd.active_repo_detail,
                   },
                   {
-                    label: "Response Time",
+                    label: "Response time",
                     score: bd.responsiveness_score,
                     max: bd.responsiveness_max,
                     detail: bd.responsiveness_detail,
                   },
                   {
-                    label: "Unclaimed / No Linked PR",
+                    label: "Unclaimed / No linked PR",
                     score: bd.unclaimed_score,
                     max: bd.unclaimed_max,
                     detail: bd.unclaimed_detail,
                   },
                   {
-                    label: "Scope Clarity",
+                    label: "Scope clarity",
                     score: bd.scope_score,
                     max: bd.scope_max,
                     detail: bd.scope_detail,
@@ -1145,214 +1156,128 @@ export function SniperView({
                 return (
                   <li
                     key={issue.issue_url}
-                    style={{ animationDelay: `${Math.min(idx * 35, 280)}ms` }}
-                    className={`animate-list-item rounded-lg border bg-[#141921] transition-colors ${
-                      issue.status === "dismissed"
-                        ? "border-white/[0.07] opacity-60"
-                        : issue.status === "working"
-                        ? "border-[#3DDC97]/40"
-                        : "border-white/10 hover:border-white/20"
+                    style={{ animationDelay: `${Math.min(idx * 30, 240)}ms` }}
+                    className={`animate-list-item py-4 transition-colors ${
+                      stage === "dismissed" ? "opacity-55" : ""
                     }`}
                   >
-                    <div className="px-4 py-3">
-                      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                        {/* Left: Compact meta + title + labels */}
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[11px] text-ink-muted">
-                            <span className="font-medium text-ink">
-                              {issue.repo_full_name}#{issue.number}
-                            </span>
-                            {issue.updated_at && (
-                              <span className="text-ink-faint">
-                                Updated {formatRelativeTime(issue.updated_at)}
-                              </span>
-                            )}
-                            <span className="inline-flex items-center gap-1 text-ink-faint">
-                              <MessageSquare className="h-3 w-3" />
-                              {issue.comments_count}
-                            </span>
-                            {bd.days_since_last_merge !== null && (
-                              <span className="inline-flex items-center gap-1 text-[#3DDC97]/90">
-                                <GitMerge className="h-3 w-3" />
-                                Last merge {bd.days_since_last_merge}d ago
-                              </span>
-                            )}
-                            {bd.median_time_to_first_review_hours !== null && (
-                              <span className="inline-flex items-center gap-1 text-[#62B6FF]/90">
-                                <Clock className="h-3 w-3" />
-                                Median review {bd.median_time_to_first_review_hours}h
-                              </span>
-                            )}
-                          </div>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-5">
+                      {/* Left: Full-width title (up to 2 lines) + one concise metadata line */}
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <a
+                          href={issue.issue_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="group/title block text-[15px] font-semibold leading-snug text-ink transition-colors hover:text-[#3DDC97]"
+                        >
+                          <span className="line-clamp-2">{issue.title}</span>
+                        </a>
 
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <a
-                              href={issue.issue_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="group/title inline-flex min-w-0 items-center gap-1.5 text-[14px] font-semibold leading-snug text-ink transition-colors hover:text-[#3DDC97]"
-                            >
-                              <span className="truncate">{issue.title}</span>
-                              <ExternalLink className="h-3 w-3 shrink-0 text-ink-faint group-hover/title:text-[#3DDC97]" />
-                            </a>
-
-                            {issue.labels.slice(0, 3).map((label) => (
-                              <span
-                                key={label}
-                                className="rounded border border-white/10 bg-[#0E1116] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
-                              >
-                                {label}
-                              </span>
-                            ))}
-                            {issue.labels.length > 3 && (
-                              <span className="font-mono text-[10px] text-ink-faint">
-                                +{issue.labels.length - 3}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Right: 3 inline mini-bars + radial score + compact controls */}
-                        <div className="flex flex-wrap items-center gap-3 xl:shrink-0">
-                          <div className="hidden flex-col gap-1 border-r border-white/10 pr-3 sm:flex">
-                            <MiniScoreBar
-                              label="Activity"
-                              score={bd.active_repo_score}
-                              max={bd.active_repo_max}
-                              colorClass={fitMeta.barClass}
-                              title={bd.active_repo_detail}
-                            />
-                            <MiniScoreBar
-                              label="Response"
-                              score={bd.responsiveness_score}
-                              max={bd.responsiveness_max}
-                              colorClass={fitMeta.barClass}
-                              title={bd.responsiveness_detail}
-                            />
-                            <MiniScoreBar
-                              label="Scope"
-                              score={bd.scope_score}
-                              max={bd.scope_max}
-                              colorClass={fitMeta.barClass}
-                              title={bd.scope_detail}
-                            />
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => toggleScoreBreakdown(issue.issue_url)}
-                            aria-expanded={isExpanded}
-                            title="Toggle full 4-part score breakdown"
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-left transition-all hover:brightness-110 ${fitMeta.badgeClass}`}
-                          >
-                            <ScoreDial
-                              score={issue.gsoc_score}
-                              dialColor={fitMeta.dialColor}
-                              trackColor={fitMeta.trackColor}
-                            />
-                            <div className="leading-tight">
-                              <div className="tabular-nums font-display text-sm font-bold">
-                                {issue.gsoc_score}
-                                <span className="font-mono text-[10px] font-normal opacity-75">
-                                  /100
-                                </span>
-                              </div>
-                              <div className="font-mono text-[10px] font-medium uppercase tracking-wide">
-                                {issue.fit_label}
-                              </div>
-                            </div>
-                            {isExpanded ? (
-                              <ChevronUp className="h-3.5 w-3.5 opacity-80" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5 opacity-80" />
-                            )}
-                          </button>
-
-                          <div className="flex items-center gap-1.5">
-                            {!isTracked ? (
-                              <button
-                                type="button"
-                                onClick={() => void handleTrackIssue(issue)}
-                                disabled={isMutating}
-                                className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#0E1116] px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-[#3DDC97]/45 hover:text-[#3DDC97] disabled:opacity-50"
-                              >
-                                {isMutating ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <BookmarkPlus className="h-3.5 w-3.5" />
-                                )}
-                                <span>Track</span>
-                              </button>
-                            ) : (
-                              <div className="inline-flex items-center gap-0.5 rounded-md border border-white/10 bg-[#0E1116] p-0.5">
-                                {STATUS_OPTIONS.map((opt) => {
-                                  const active = issue.status === opt.value;
-                                  return (
-                                    <button
-                                      key={opt.value}
-                                      type="button"
-                                      disabled={isMutating}
-                                      onClick={() => void handleUpdateStatus(issue, opt.value)}
-                                      className={`rounded px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
-                                        active
-                                          ? opt.activeClass
-                                          : "text-ink-muted hover:text-ink"
-                                      }`}
-                                    >
-                                      {opt.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted">
+                          <span className="font-mono text-ink-faint">
+                            {issue.repo_full_name}#{issue.number}
+                          </span>
+                          {issue.updated_at && (
+                            <span>· updated {formatRelativeTime(issue.updated_at)}</span>
+                          )}
+                          <span className="inline-flex items-center gap-1">
+                            <MessageSquare className="h-3 w-3 text-ink-faint" />
+                            <span className="font-mono">{issue.comments_count}</span>
+                          </span>
+                          {stage === "working" && (
                             <button
                               type="button"
-                              onClick={() => void runBriefingRequest(issue, false)}
-                              className="inline-flex items-center gap-1 rounded-md border border-[#3DDC97]/35 bg-[#3DDC97]/10 px-2.5 py-1.5 text-xs font-medium text-[#3DDC97] transition-colors hover:bg-[#3DDC97]/20"
+                              onClick={onCheckDiff}
+                              className="inline-flex items-center gap-1 font-medium text-[#3DDC97] underline-offset-4 hover:underline"
                             >
-                              <Sparkles className="h-3.5 w-3.5" />
-                              <span>{issue.llm_briefing ? "View Brief" : "Briefing"}</span>
+                              <span>Check diff</span>
+                              <ArrowRight className="h-3 w-3" />
                             </button>
-                          </div>
+                          )}
+                          <a
+                            href={issue.issue_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Open issue #${issue.number} on GitHub`}
+                            className="inline-flex items-center text-ink-faint hover:text-[#3DDC97]"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
                         </div>
                       </div>
 
-                      {/* Workflow status strip for tracked / working issues */}
-                      {showWorkflowStrip && (
-                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-white/[0.08] pt-2 text-[11px]">
-                          <BookmarkCheck className="mr-0.5 h-3.5 w-3.5 text-[#3DDC97]" />
-                          <span
-                            className={`rounded px-2 py-0.5 font-mono font-medium ${
-                              issue.status === "working"
-                                ? "bg-[#3DDC97]/15 text-[#3DDC97]"
-                                : "bg-white/[0.05] text-ink-muted"
-                            }`}
-                          >
-                            Working
+                      {/* Right: Score pill (expands all 4 parts) + single workflow selector + primary Briefing button */}
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleScoreBreakdown(issue.issue_url)}
+                          aria-expanded={isExpanded}
+                          title="Show all 4 score components"
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-left transition-all hover:brightness-110 ${fitMeta.badgeClass}`}
+                        >
+                          <ScoreDial
+                            score={issue.gsoc_score}
+                            dialColor={fitMeta.dialColor}
+                            trackColor={fitMeta.trackColor}
+                          />
+                          <span className="tabular-nums font-mono text-sm font-semibold leading-none">
+                            {issue.gsoc_score}
                           </span>
-                          <ArrowRight className="h-3 w-3 text-ink-faint" />
-                          <button
-                            type="button"
-                            onClick={onCheckDiff}
-                            className="rounded border border-[#3DDC97]/30 bg-[#0E1116] px-2 py-0.5 font-mono font-medium text-[#3DDC97] transition-colors hover:border-[#3DDC97]/60 hover:bg-[#3DDC97]/12"
-                          >
-                            Check diff
-                          </button>
-                          <ArrowRight className="h-3 w-3 text-ink-faint" />
-                          <span className="rounded bg-white/[0.04] px-2 py-0.5 font-mono text-ink-faint">
-                            PR opened
-                          </span>
-                          <ArrowRight className="h-3 w-3 text-ink-faint" />
-                          <span className="rounded bg-white/[0.04] px-2 py-0.5 font-mono text-ink-faint">
-                            Merged
-                          </span>
-                        </div>
-                      )}
+                          {isExpanded ? (
+                            <ChevronUp className="h-3.5 w-3.5 opacity-80" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+                          )}
+                        </button>
 
-                      {/* Expandable full 4-part breakdown */}
-                      {isExpanded && (
-                        <div className="animate-fade-in mt-3 grid grid-cols-1 gap-3 rounded-lg border border-white/10 bg-[#0E1116] p-3.5 sm:grid-cols-2">
+                        <select
+                          aria-label={`Workflow status for ${issue.repo_full_name}#${issue.number}`}
+                          value={stage ?? ""}
+                          disabled={isMutating}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            void handleChangeWorkflowStage(issue, val as WorkflowStage);
+                          }}
+                          className={`h-8 rounded-lg border px-2 text-xs font-medium transition-colors focus:border-[#3DDC97]/60 disabled:opacity-50 ${
+                            stage === "working"
+                              ? "border-[#3DDC97]/40 bg-[#3DDC97]/10 text-[#3DDC97]"
+                              : stage === "pr_opened" || stage === "merged"
+                              ? "border-[#62B6FF]/40 bg-[#62B6FF]/10 text-[#8AC9FF]"
+                              : "border-white/10 bg-[#141921] text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          {stage === null && (
+                            <option value="" className="bg-[#141921] text-ink">
+                              Track...
+                            </option>
+                          )}
+                          {WORKFLOW_OPTIONS.map((opt) => (
+                            <option
+                              key={opt.value}
+                              value={opt.value}
+                              className="bg-[#141921] text-ink"
+                            >
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => void runBriefingRequest(issue, false)}
+                          className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#3DDC97] px-3 text-xs font-semibold text-[#0A1410] transition-colors hover:bg-[#52E3A4]"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>{issue.llm_briefing ? "View Briefing" : "Briefing"}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expandable full 4-part score breakdown so math explicitly adds up */}
+                    {isExpanded && (
+                      <div className="animate-fade-in mt-3 rounded-lg border border-white/10 bg-[#141921] p-4">
+                        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                           {breakdownRows.map((row) => {
                             const pct = row.max > 0 ? Math.round((row.score / row.max) * 100) : 0;
                             return (
@@ -1365,19 +1290,32 @@ export function SniperView({
                                 </div>
                                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                                   <div
-                                    className={`h-full rounded-full transition-all duration-300 ${fitMeta.barClass}`}
+                                    className={`h-full rounded-full transition-[width] duration-300 ${fitMeta.barClass}`}
                                     style={{ width: `${pct}%` }}
                                   />
                                 </div>
-                                <p className="text-[11px] leading-snug text-ink-muted">
-                                  {row.detail}
-                                </p>
+                                <p className="text-xs leading-snug text-ink-muted">{row.detail}</p>
                               </div>
                             );
                           })}
                         </div>
-                      )}
-                    </div>
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5 text-xs">
+                          <span className="text-ink-muted">
+                            <span className="font-mono text-ink">{bd.active_repo_score}</span>{" "}
+                            Activity +{" "}
+                            <span className="font-mono text-ink">{bd.responsiveness_score}</span>{" "}
+                            Response +{" "}
+                            <span className="font-mono text-ink">{bd.unclaimed_score}</span>{" "}
+                            Unclaimed +{" "}
+                            <span className="font-mono text-ink">{bd.scope_score}</span> Scope
+                          </span>
+                          <span className="tabular-nums font-mono font-semibold text-ink">
+                            = {bd.total_score}/100 ({issue.fit_label})
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </li>
                 );
               })}

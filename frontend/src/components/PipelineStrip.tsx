@@ -38,10 +38,10 @@ export function PipelineStrip() {
       className="rounded-xl border border-white/10 bg-[#141921] p-4 sm:p-5"
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
           Workflow Pipeline
         </span>
-        <span className="font-mono text-[11px] text-[#3DDC97]">
+        <span className="text-xs font-medium text-[#3DDC97]">
           Review to first PR
         </span>
       </div>

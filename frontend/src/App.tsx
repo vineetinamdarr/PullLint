@@ -36,7 +36,6 @@ import {
 } from "./api/client";
 import { AuditDrawer } from "./components/AuditDrawer";
 import { CipherReveal } from "./components/CipherReveal";
-import { CircuitFlash } from "./components/CircuitFlash";
 import { DiffViewer } from "./components/DiffViewer";
 import { FindingsList } from "./components/FindingsList";
 import { GlitchText } from "./components/GlitchText";
@@ -194,9 +193,10 @@ export default function App() {
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const [isDesktop, setIsDesktop] = useState<boolean>(() => readInitialIsDesktop());
-  const [historyOpen, setHistoryOpen] = useState<boolean>(() =>
-    readInitialIsDesktop() ? readDesktopHistoryPreference() : false
-  );
+  const [historyOpen, setHistoryOpen] = useState<boolean>(() => {
+    if (!readInitialIsDesktop()) return false;
+    return readGuestReviews().length > 0 ? readDesktopHistoryPreference() : false;
+  });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
 
@@ -206,6 +206,7 @@ export default function App() {
   const streamAbortRef = useRef<AbortController | null>(null);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const initialModeSetRef = useRef(false);
+  const historyUserToggledRef = useRef(false);
 
   // Default signed-in users into IssueSniper on initial auth resolution
   useEffect(() => {
@@ -330,6 +331,7 @@ export default function App() {
   const totalHistoryCount = isAuthenticated ? dbRecords.length : guestRecords.length;
 
   const toggleHistory = useCallback(() => {
+    historyUserToggledRef.current = true;
     if (window.matchMedia(DESKTOP_MEDIA_QUERY).matches) {
       setHistoryOpen((prev) => {
         const next = !prev;
@@ -345,20 +347,28 @@ export default function App() {
     }
   }, []);
 
+  // Keep History sidebar closed when empty unless user explicitly opened it
+  useEffect(() => {
+    if (authLoading || historyLoading || historyUserToggledRef.current) return;
+    if (totalHistoryCount === 0 && historyOpen) {
+      setHistoryOpen(false);
+    }
+  }, [authLoading, historyLoading, historyOpen, totalHistoryCount]);
+
   useEffect(() => {
     const mql = window.matchMedia(DESKTOP_MEDIA_QUERY);
     const onChange = (event: MediaQueryListEvent) => {
       setIsDesktop(event.matches);
       if (event.matches) {
         setMobileSidebarOpen(false);
-        setHistoryOpen(readDesktopHistoryPreference());
+        setHistoryOpen(totalHistoryCount > 0 ? readDesktopHistoryPreference() : false);
       } else {
         setHistoryOpen(false);
       }
     };
     mql.addEventListener("change", onChange);
     return () => mql.removeEventListener("change", onChange);
-  }, []);
+  }, [totalHistoryCount]);
 
   useEffect(() => {
     if (!showToolsMenu) return;
@@ -727,24 +737,13 @@ export default function App() {
     : 0;
 
   const userInitial = user?.username?.slice(0, 1).toUpperCase() || "G";
-  const showCircuitBackground =
-    (workspaceMode === "review" && !activeReview && !detailLoading) ||
-    (workspaceMode === "sniper" && !isAuthenticated);
 
   return (
     <div className="relative min-h-screen bg-[#0E1116] text-ink">
-      {showCircuitBackground ? (
-        <CircuitFlash />
-      ) : (
-        <div
-          aria-hidden="true"
-          className="bg-precision-grid pointer-events-none fixed inset-0 z-0 bg-[#0E1116]"
-        />
-      )}
-      <div className="relative z-10 flex min-h-screen flex-col">
-        {/* Top header bar */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 backdrop-blur-sm sm:px-4">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+      <div className="relative flex min-h-screen flex-col">
+        {/* Solid sticky top header bar — single h-14 row, never wraps */}
+        <header className="sticky top-0 z-30 flex h-14 flex-nowrap items-center justify-between gap-2 overflow-visible border-b border-white/10 bg-[#0E1116] px-3 sm:px-4">
+          <div className="flex min-w-0 flex-nowrap items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => {
@@ -754,15 +753,15 @@ export default function App() {
                 setJumpTarget(null);
                 setSubmitError(null);
               }}
-              className="flex shrink-0 items-center gap-2 text-left"
+              className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left"
             >
               <BrandMark />
               <div className="flex items-baseline gap-2">
                 <span className="font-display text-base font-bold tracking-tight text-ink">
                   PullLint
                 </span>
-                <span className="hidden font-mono text-[10px] uppercase tracking-widest text-ink-faint xl:inline">
-                  AST & Policy Workbench
+                <span className="hidden text-[11px] font-medium uppercase tracking-wider text-ink-faint xl:inline">
+                  Workbench
                 </span>
               </div>
             </button>
@@ -770,21 +769,21 @@ export default function App() {
             {/* Compact top-level mode switcher: Review | Sniper */}
             <nav
               aria-label="PullLint modules"
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-line bg-canvas p-0.5"
+              className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#141921] p-0.5"
             >
               <button
                 type="button"
                 onClick={() => setWorkspaceMode("review")}
                 aria-current={workspaceMode === "review" ? "page" : undefined}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                   workspaceMode === "review"
-                    ? "bg-surface-elevated text-ink ring-1 ring-line-strong"
+                    ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
                 <Code2
-                  className={`h-3.5 w-3.5 ${
-                    workspaceMode === "review" ? "text-emerald-400" : "text-ink-faint"
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    workspaceMode === "review" ? "text-[#3DDC97]" : "text-ink-faint"
                   }`}
                 />
                 <span>Review</span>
@@ -793,43 +792,45 @@ export default function App() {
                 type="button"
                 onClick={() => setWorkspaceMode("sniper")}
                 aria-current={workspaceMode === "sniper" ? "page" : undefined}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                   workspaceMode === "sniper"
-                    ? "bg-surface-elevated text-ink ring-1 ring-line-strong"
+                    ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
                 <Crosshair
-                  className={`h-3.5 w-3.5 ${
-                    workspaceMode === "sniper" ? "text-emerald-400" : "text-ink-faint"
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    workspaceMode === "sniper" ? "text-[#3DDC97]" : "text-ink-faint"
                   }`}
                 />
                 <span>Sniper</span>
               </button>
             </nav>
 
-            <button
-              type="button"
-              onClick={toggleHistory}
-              aria-expanded={isDesktop ? historyOpen : mobileSidebarOpen}
-              aria-controls="pulllint-history-sidebar"
-              title="Toggle History sidebar (Ctrl/Cmd + B)"
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                (isDesktop ? historyOpen : mobileSidebarOpen)
-                  ? "border-[#3DDC97]/40 bg-[#3DDC97]/12 text-[#3DDC97] hover:bg-[#3DDC97]/20"
-                  : "border-white/10 bg-[#0E1116] text-ink-muted hover:border-white/20 hover:text-ink"
-              }`}
-            >
-              {(isDesktop ? historyOpen : mobileSidebarOpen) ? (
-                <PanelLeftClose className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <PanelLeftOpen className="h-3.5 w-3.5 shrink-0" />
-              )}
-              <span className="hidden sm:inline">History</span>
-              <span className="tabular-nums rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-muted">
-                {totalHistoryCount}
-              </span>
-            </button>
+            {workspaceMode === "review" && (
+              <button
+                type="button"
+                onClick={toggleHistory}
+                aria-expanded={isDesktop ? historyOpen : mobileSidebarOpen}
+                aria-controls="pulllint-history-sidebar"
+                title="Toggle History sidebar (Ctrl/Cmd + B)"
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                  (isDesktop ? historyOpen : mobileSidebarOpen)
+                    ? "border-[#3DDC97]/40 bg-[#3DDC97]/12 text-[#3DDC97] hover:bg-[#3DDC97]/20"
+                    : "border-white/10 bg-[#141921] text-ink-muted hover:border-white/20 hover:text-ink"
+                }`}
+              >
+                {(isDesktop ? historyOpen : mobileSidebarOpen) ? (
+                  <PanelLeftClose className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <PanelLeftOpen className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline">History</span>
+                <span className="tabular-nums rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-muted">
+                  {totalHistoryCount}
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -933,16 +934,16 @@ export default function App() {
             )}
 
             <div
-              className="hidden items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] xl:inline-flex"
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/10 bg-[#141921] px-2.5 py-1 text-[11px] font-medium xl:inline-flex"
               title="FastAPI backend status"
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   apiStatus === "online"
-                    ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
+                    ? "bg-[#3DDC97]"
                     : apiStatus === "offline"
-                    ? "bg-rose-400"
-                    : "bg-amber-400"
+                    ? "bg-[#FF6B6B]"
+                    : "bg-[#F2B84B]"
                 }`}
               />
               <span className="text-ink-muted">
@@ -956,24 +957,24 @@ export default function App() {
 
             {/* GitHub Sign-In / Authenticated User Pill */}
             {authLoading ? (
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink-faint">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#141921] text-ink-faint">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               </span>
             ) : isAuthenticated && user ? (
-              <div className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas py-1 pl-1.5 pr-1.5">
+              <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#141921] py-1 pl-1.5 pr-1.5">
                 {user.avatar_url && !avatarFailed ? (
                   <img
                     src={user.avatar_url}
                     alt={`${user.username} avatar`}
                     onError={() => setAvatarFailed(true)}
-                    className="h-5 w-5 rounded-full border border-line-strong object-cover"
+                    className="h-5 w-5 rounded-full border border-white/15 object-cover"
                   />
                 ) : (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/20 font-mono text-[10px] font-semibold text-emerald-300">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#3DDC97]/20 text-[10px] font-semibold text-[#3DDC97]">
                     {userInitial}
                   </span>
                 )}
-                <span className="hidden max-w-[104px] truncate font-mono text-[11px] text-ink sm:inline">
+                <span className="hidden max-w-[112px] truncate text-xs font-medium text-ink sm:inline">
                   {user.username}
                 </span>
                 <button
@@ -981,7 +982,7 @@ export default function App() {
                   onClick={() => void handleLogout()}
                   aria-label="Sign out"
                   title="Sign out"
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors hover:bg-surface-elevated hover:text-rose-300"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-muted transition-colors hover:bg-[#181E27] hover:text-[#FF6B6B]"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span className="hidden xl:inline">Sign out</span>
@@ -991,7 +992,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={loginWithGitHub}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-medium text-emerald-200 transition-colors hover:bg-emerald-500/20"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#3DDC97]/40 bg-[#3DDC97]/12 px-2.5 text-xs font-medium text-[#3DDC97] transition-colors hover:bg-[#3DDC97]/20"
               >
                 <Github className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden sm:inline">Sign in with GitHub</span>
@@ -1002,7 +1003,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={openNewReview}
-                className="hover-lift inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+                className="hover-lift inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#3DDC97] px-3 text-xs font-semibold text-[#0A1410] hover:bg-[#52E3A4]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">New Review</span>
@@ -1012,46 +1013,48 @@ export default function App() {
         </header>
 
         <div className="flex min-h-0 flex-1">
-          {/* Desktop Collapsible Sidebar */}
-          <div
-            id="pulllint-history-sidebar"
-            aria-hidden={!historyOpen}
-            className={`hidden shrink-0 overflow-hidden transition-[width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none lg:block ${
-              historyOpen
-                ? "w-[290px] opacity-100"
-                : "pointer-events-none invisible w-0 opacity-0"
-            }`}
-          >
-            <div className="sticky top-14 h-[calc(100vh-3.5rem)] w-[290px]">
-              <Sidebar
-                reviews={allHistoryItems}
-                activeReviewKey={activeReviewKey}
-                loading={historyLoading}
-                isAuthenticated={isAuthenticated}
-                guestClaimCount={guestRecords.length}
-                claiming={claiming}
-                claimNotice={claimNotice}
-                search={search}
-                minRisk={minRisk}
-                deletingKey={deletingKey}
-                onSearchChange={setSearch}
-                onMinRiskChange={setMinRisk}
-                onSelectReview={(item) => void handleSelectHistoryItem(item)}
-                onDeleteReview={(item) => void handleDeleteReview(item)}
-                onClaimGuestReviews={() => void handleClaimGuestReviews()}
-                onNewReview={openNewReview}
-              />
+          {/* Desktop Full-Height Collapsible Sidebar (Review mode only) */}
+          {workspaceMode === "review" && (
+            <div
+              id="pulllint-history-sidebar"
+              aria-hidden={!historyOpen}
+              className={`sticky top-14 hidden h-[calc(100vh-3.5rem)] shrink-0 self-start overflow-hidden transition-[width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none lg:block ${
+                historyOpen
+                  ? "w-[290px] opacity-100"
+                  : "pointer-events-none invisible w-0 opacity-0"
+              }`}
+            >
+              <div className="h-full w-[290px]">
+                <Sidebar
+                  reviews={allHistoryItems}
+                  activeReviewKey={activeReviewKey}
+                  loading={historyLoading}
+                  isAuthenticated={isAuthenticated}
+                  guestClaimCount={guestRecords.length}
+                  claiming={claiming}
+                  claimNotice={claimNotice}
+                  search={search}
+                  minRisk={minRisk}
+                  deletingKey={deletingKey}
+                  onSearchChange={setSearch}
+                  onMinRiskChange={setMinRisk}
+                  onSelectReview={(item) => void handleSelectHistoryItem(item)}
+                  onDeleteReview={(item) => void handleDeleteReview(item)}
+                  onClaimGuestReviews={() => void handleClaimGuestReviews()}
+                  onNewReview={openNewReview}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Mobile Sidebar Drawer */}
-          {mobileSidebarOpen && (
-            <div className="fixed inset-0 z-40 flex lg:hidden">
+          {/* Mobile Sidebar Drawer (Review mode only) */}
+          {workspaceMode === "review" && mobileSidebarOpen && (
+            <div className="fixed inset-0 top-14 z-40 flex lg:hidden">
               <div
-                className="fixed inset-0 bg-black/70 backdrop-blur-[1px]"
+                className="fixed inset-0 top-14 bg-black/70"
                 onClick={() => setMobileSidebarOpen(false)}
               />
-              <div className="relative z-10 h-full w-80 max-w-[88vw] shadow-2xl">
+              <div className="relative z-10 h-[calc(100vh-3.5rem)] w-80 max-w-[88vw] shadow-2xl">
                 <Sidebar
                   reviews={allHistoryItems}
                   activeReviewKey={activeReviewKey}
@@ -1202,32 +1205,44 @@ export default function App() {
             ) : (
               <div className="min-h-[calc(100vh-3.5rem)]">
                 <div className="mx-auto max-w-6xl px-4 py-10 sm:px-8 sm:py-12">
-                  {/* Split hero: Outcome headline + clickable live sample diff preview */}
-                  <div className="grid grid-cols-1 items-center gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)]">
-                    <div className="animate-fade-up space-y-4">
-                      <div className="group inline-flex max-w-full items-center gap-2 rounded-full border border-[#3DDC97]/35 bg-[#3DDC97]/10 px-3 py-1 font-mono text-[11px] font-medium text-[#3DDC97]">
-                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                        <GlitchText text="Catches secrets, risky deps & policy breaks" />
+                  {/* Focal hero: Headline + URL/Diff input directly underneath; Sample preview on right */}
+                  <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
+                    <div className="animate-fade-up space-y-5">
+                      <div className="space-y-3">
+                        <div className="group inline-flex max-w-full items-center gap-2 rounded-full border border-[#3DDC97]/30 bg-[#3DDC97]/10 px-3 py-1 text-xs font-medium text-[#3DDC97]">
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                          <GlitchText text="Catches secrets, risky deps & policy breaks" />
+                        </div>
+
+                        <h1 className="font-display text-3xl font-bold leading-[1.08] tracking-tight text-ink sm:text-4xl lg:text-[42px]">
+                          <CipherReveal text="Catch PR risk before code lands on main." />
+                        </h1>
+
+                        <p className="max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
+                          Paste a public GitHub PR or raw{" "}
+                          <code className="rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-xs text-ink">
+                            git diff
+                          </code>{" "}
+                          to flag leaked credentials, unsafe code paths, and{" "}
+                          <code className="rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-xs text-ink">
+                            .pulllint.yml
+                          </code>{" "}
+                          policy issues.
+                        </p>
                       </div>
 
-                      <h1 className="font-display text-3xl font-bold leading-[1.08] tracking-tight text-ink sm:text-4xl lg:text-[44px]">
-                        <CipherReveal text="Catch PR risk before code lands on main." />
-                      </h1>
-
-                      <p className="max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
-                        Paste a public GitHub Pull Request or unified{" "}
-                        <code className="rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-xs text-ink">
-                          git diff
-                        </code>{" "}
-                        to spot leaked credentials, unsafe code paths, unpinned packages, and{" "}
-                        <code className="rounded bg-[#181E27] px-1.5 py-0.5 font-mono text-xs text-ink">
-                          .pulllint.yml
-                        </code>{" "}
-                        policy violations in seconds.
-                      </p>
+                      <InputPanel
+                        showSampleButton={false}
+                        submitting={submitting}
+                        error={submitError}
+                        jobProgress={jobProgress}
+                        onClearError={() => setSubmitError(null)}
+                        onSubmitGithub={handleSubmitGithub}
+                        onSubmitDiff={handleSubmitDiff}
+                      />
                     </div>
 
-                    <div className="animate-fade-up-delay-1">
+                    <div className="animate-fade-up-delay-1 lg:pt-8">
                       <SampleDiffPreview
                         disabled={submitting}
                         onTrySample={() => {
@@ -1237,48 +1252,40 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="animate-fade-up-delay-1 mt-7">
-                    <InputPanel
-                      submitting={submitting}
-                      error={submitError}
-                      jobProgress={jobProgress}
-                      onClearError={() => setSubmitError(null)}
-                      onSubmitGithub={handleSubmitGithub}
-                      onSubmitDiff={handleSubmitDiff}
-                    />
-                  </div>
+                  {/* Guest-only Pipeline & Outcome summary (decluttered when signed in) */}
+                  {!isAuthenticated && (
+                    <div className="animate-fade-up-delay-2 mt-10 space-y-6 border-t border-white/10 pt-8">
+                      <PipelineStrip />
 
-                  <div className="animate-fade-up-delay-2 mt-6 space-y-5">
-                    <PipelineStrip />
-
-                    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 sm:grid-cols-3">
-                      {ENGINE_SPECS.map((spec) => (
-                        <div key={spec.label} className="bg-[#141921] px-5 py-4">
-                          <div className="font-mono text-[11px] uppercase tracking-wider text-ink-faint">
-                            {spec.label}
+                      <div className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+                        {ENGINE_SPECS.map((spec) => (
+                          <div key={spec.label} className="border-t border-white/10 pt-4">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
+                              {spec.label}
+                            </div>
+                            <div className="mt-1.5 flex items-center justify-start">
+                              <StrokeText
+                                text={spec.value}
+                                fontSize={24}
+                                fontWeight={700}
+                                letterSpacing={-0.5}
+                                strokeColor="#3DDC97"
+                                fillColor="#EDF1F5"
+                                strokeWidth={1.2}
+                                fillMode="wipe"
+                                trigger="mount"
+                                hoverRedraw={true}
+                                className="spec-stroke-text"
+                              />
+                            </div>
+                            <div className="mt-1 text-xs leading-relaxed text-ink-muted">
+                              {spec.detail}
+                            </div>
                           </div>
-                          <div className="mt-1.5 flex items-center justify-start">
-                            <StrokeText
-                              text={spec.value}
-                              fontSize={24}
-                              fontWeight={700}
-                              letterSpacing={-0.5}
-                              strokeColor="#3DDC97"
-                              fillColor="#EDF1F5"
-                              strokeWidth={1.2}
-                              fillMode="wipe"
-                              trigger="mount"
-                              hoverRedraw={true}
-                              className="spec-stroke-text"
-                            />
-                          </div>
-                          <div className="mt-1 text-xs leading-relaxed text-ink-muted">
-                            {spec.detail}
-                          </div>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
             )}
