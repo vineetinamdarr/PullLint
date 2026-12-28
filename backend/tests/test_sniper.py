@@ -709,3 +709,45 @@ async def test_gemini_briefing_uses_header_key_and_truncates_tree(monkeypatch, s
     assert ".git/HEAD" not in filtered
     assert "src/main.py" in filtered
     assert len(filtered) <= 200
+
+
+@pytest.mark.asyncio
+async def test_gemini_url_normalization_and_error_logging(monkeypatch, sniper_env, caplog) -> None:
+    from fastapi import HTTPException
+    import logging
+
+    monkeypatch.setattr(settings, "gemini_api_key", "super-secret-gemini-key-999")
+    monkeypatch.setattr(
+        settings,
+        "gemini_api_base_url",
+        "https://generativelanguage.googleapis.com/v1beta//",
+    )
+    monkeypatch.setattr(settings, "gemini_model", "models/gemini-2.5-flash/")
+
+    expected_url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    )
+
+    def not_found_handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == expected_url
+        assert "key=" not in str(request.url)
+        return httpx.Response(
+            404,
+            json={"error": {"code": 404, "message": "models/gemini-2.5-flash is not found"}},
+        )
+
+    with caplog.at_level(logging.ERROR, logger="app.routes.sniper"):
+        with pytest.raises(HTTPException) as exc_info:
+            await generate_gemini_briefing(
+                repo_full_name="acme/demo",
+                issue_title="Crash bug",
+                issue_body="Details",
+                file_tree=["src/main.py"],
+                transport=httpx.MockTransport(not_found_handler),
+            )
+
+    assert exc_info.value.status_code == 502
+    assert expected_url in caplog.text
+    assert "models/gemini-2.5-flash is not found" in caplog.text
+    assert "super-secret-gemini-key-999" not in caplog.text
+

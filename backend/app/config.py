@@ -68,6 +68,30 @@ class Settings(BaseSettings):
             return [origin.strip() for origin in raw.split(",") if origin.strip()]
         return value
 
+    @field_validator("gemini_api_base_url", mode="before")
+    @classmethod
+    def normalize_gemini_base_url(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip().rstrip("/")
+            if not cleaned:
+                return "https://generativelanguage.googleapis.com/v1beta"
+            if cleaned.lower().endswith("/models"):
+                cleaned = cleaned[:-7].rstrip("/")
+            return cleaned
+        return value
+
+    @field_validator("gemini_model", mode="before")
+    @classmethod
+    def normalize_gemini_model(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip().strip("/")
+            while cleaned.lower().startswith("models/"):
+                cleaned = cleaned[7:].lstrip("/")
+            if cleaned.endswith(":generateContent"):
+                cleaned = cleaned[: -len(":generateContent")].strip("/")
+            return cleaned or "gemini-2.5-flash"
+        return value
+
     @field_validator(
         "github_token",
         "github_webhook_secret",

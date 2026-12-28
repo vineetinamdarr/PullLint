@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 import re
 import statistics
 import threading
@@ -29,6 +30,8 @@ from app.schemas import (
     WatchlistSchema,
 )
 from app.services.audit import record_audit_event
+
+logger = logging.getLogger(__name__)
 
 watchlists_router = APIRouter(prefix="/api/watchlists", tags=["watchlists"])
 sniper_router = APIRouter(prefix="/api/sniper", tags=["sniper"])
@@ -807,6 +810,25 @@ def _build_briefing_prompt(
     )
 
 
+def _normalize_gemini_model(raw_model: str) -> str:
+    cleaned = raw_model.strip().strip("/")
+    while cleaned.lower().startswith("models/"):
+        cleaned = cleaned[7:].lstrip("/")
+    if cleaned.endswith(":generateContent"):
+        cleaned = cleaned[: -len(":generateContent")].strip("/")
+    return cleaned or "gemini-2.5-flash"
+
+
+def _build_gemini_generate_url(base_url: str, raw_model: str) -> str:
+    cleaned_base = base_url.strip().rstrip("/")
+    if not cleaned_base:
+        cleaned_base = "https://generativelanguage.googleapis.com/v1beta"
+    if cleaned_base.lower().endswith("/models"):
+        cleaned_base = cleaned_base[:-7].rstrip("/")
+    model = _normalize_gemini_model(raw_model)
+    return f"{cleaned_base}/models/{model}:generateContent"
+
+
 async def generate_gemini_briefing(
     *,
     repo_full_name: str,
@@ -824,10 +846,7 @@ async def generate_gemini_briefing(
         )
 
     prompt = _build_briefing_prompt(repo_full_name, issue_title, issue_body, file_tree)
-    url = (
-        f"{settings.gemini_api_base_url.rstrip('/')}/models/"
-        f"{settings.gemini_model}:generateContent"
-    )
+    url = _build_gemini_generate_url(settings.gemini_api_base_url, settings.gemini_model)
     async with httpx.AsyncClient(
         timeout=settings.gemini_timeout_seconds,
         transport=transport,
@@ -845,12 +864,20 @@ async def generate_gemini_briefing(
                 },
             )
         except httpx.HTTPError as exc:
+            logger.error("Gemini API request failed: url=%s error=%s", url, exc)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Failed to contact Gemini API for briefing generation.",
             ) from exc
 
-    if response.status_code >= 400:
+    if response.status_code != 200:
+        body_excerpt = response.text[:1000].replace(api_key, "[REDACTED]")
+        logger.error(
+            "Gemini API non-200 response: status=%s url=%s body=%s",
+            response.status_code,
+            url,
+            body_excerpt,
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Gemini API returned HTTP {response.status_code}.",
