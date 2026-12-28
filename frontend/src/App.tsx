@@ -13,6 +13,7 @@ import {
   Plus,
   ScrollText,
   ShieldCheck,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 
@@ -170,6 +171,7 @@ export default function App() {
   const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(null);
 
   const [showNewModal, setShowNewModal] = useState(false);
+  const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showAuditDrawer, setShowAuditDrawer] = useState(false);
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState(() => getStoredApiKey());
@@ -188,6 +190,7 @@ export default function App() {
   const listRequestRef = useRef(0);
   const jumpNonceRef = useRef(0);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -334,9 +337,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!showToolsMenu) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(event.target as Node)) {
+        setShowToolsMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [showToolsMenu]);
+
+  useEffect(() => {
+    if (workspaceMode !== "review") {
+      setShowToolsMenu(false);
+    }
+  }, [workspaceMode]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setShowNewModal(false);
+        setShowToolsMenu(false);
         setShowAuditDrawer(false);
         setShowKeyModal(false);
         setMobileSidebarOpen(false);
@@ -787,35 +808,104 @@ export default function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAuditDrawer(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
-            >
-              <ScrollText className="h-3.5 w-3.5 text-sky-400" />
-              <span className="hidden md:inline">Audit Log</span>
-            </button>
+            {workspaceMode === "review" && (
+              <div ref={toolsMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowToolsMenu((prev) => !prev)}
+                  title="Tools & Settings"
+                  aria-label="Tools & Settings"
+                  aria-expanded={showToolsMenu}
+                  aria-haspopup="menu"
+                  className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                    authRequiredAlert
+                      ? "border-rose-500/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/20"
+                      : showToolsMenu
+                      ? "border-emerald-400/45 bg-emerald-500/12 text-emerald-300"
+                      : "border-line bg-canvas text-ink-muted hover:border-line-strong hover:text-ink"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  {(authRequiredAlert || hasApiKey) && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${
+                        authRequiredAlert ? "bg-rose-400" : "bg-emerald-400"
+                      }`}
+                    />
+                  )}
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setApiKeyDraft(getStoredApiKey());
-                setShowKeyModal(true);
-              }}
-              title="Configure optional X-PullLint-Key header"
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                authRequiredAlert
-                  ? "border-rose-500/45 bg-rose-500/15 text-rose-200"
-                  : hasApiKey
-                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
-                  : "border-line bg-canvas text-ink-muted hover:border-line-strong hover:text-ink"
-              }`}
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">
-                {authRequiredAlert ? "Key Required" : hasApiKey ? "Key Set" : "API Key"}
-              </span>
-            </button>
+                {showToolsMenu && (
+                  <div
+                    role="menu"
+                    aria-label="Tools & Settings"
+                    className="animate-modal-enter absolute right-0 top-full z-40 mt-2 w-64 rounded-xl border border-white/10 bg-[#0b1015]/[0.94] p-1.5 shadow-2xl backdrop-blur-xl"
+                  >
+                    <div className="px-2.5 pb-1.5 pt-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
+                      Tools & Settings
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowToolsMenu(false);
+                        setShowAuditDrawer(true);
+                      }}
+                      className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                    >
+                      <ScrollText className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium text-ink">Audit Log</div>
+                        <div className="text-[11px] text-ink-faint">
+                          Inspect review & webhook events
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowToolsMenu(false);
+                        setApiKeyDraft(getStoredApiKey());
+                        setShowKeyModal(true);
+                      }}
+                      className="mt-0.5 flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                    >
+                      <KeyRound
+                        className={`mt-0.5 h-4 w-4 shrink-0 ${
+                          authRequiredAlert
+                            ? "text-rose-400"
+                            : hasApiKey
+                            ? "text-emerald-400"
+                            : "text-ink-muted"
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-ink">API Key</span>
+                          <span
+                            className={`rounded border px-1.5 py-px font-mono text-[9px] uppercase tracking-wider ${
+                              authRequiredAlert
+                                ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                                : hasApiKey
+                                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                                : "border-white/10 bg-white/[0.04] text-ink-faint"
+                            }`}
+                          >
+                            {authRequiredAlert ? "Required" : hasApiKey ? "Set" : "Optional"}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-ink-faint">
+                          Configure X-PullLint-Key header
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div
               className="hidden items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] xl:inline-flex"
