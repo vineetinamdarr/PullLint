@@ -1,7 +1,18 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -213,3 +224,141 @@ class AuditLog(Base):
         default=_utcnow,
         index=True,
     )
+
+
+class User(Base):
+    """Authenticated GitHub user. Never expose encrypted_gh_token in API responses."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    github_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    username: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    avatar_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    encrypted_gh_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+
+    watchlists: Mapped[list["Watchlist"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        order_by="Watchlist.id",
+    )
+    tracked_issues: Mapped[list["TrackedIssue"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        order_by="TrackedIssue.id",
+    )
+    pull_lint_reviews: Mapped[list["PullLintReview"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        order_by="PullLintReview.id",
+    )
+
+    def __repr__(self) -> str:
+        return f"<User id={self.id!r} github_id={self.github_id!r} username={self.username!r}>"
+
+
+class Watchlist(Base):
+    """Repository watchlist entry owned strictly by a single user."""
+
+    __tablename__ = "watchlists"
+    __table_args__ = (
+        UniqueConstraint("user_id", "repo_full_name", name="uq_watchlists_user_repo"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    repo_full_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    labels: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="watchlists")
+    tracked_issues: Mapped[list["TrackedIssue"]] = relationship(back_populates="watchlist")
+
+
+class TrackedIssue(Base):
+    """IssueSniper candidate issue scored and tracked strictly per user."""
+
+    __tablename__ = "tracked_issues"
+    __table_args__ = (
+        CheckConstraint(
+            "gsoc_score IS NULL OR (gsoc_score >= 0 AND gsoc_score <= 100)",
+            name="ck_tracked_issues_gsoc_score_range",
+        ),
+        CheckConstraint(
+            "status IN ('new', 'working', 'dismissed')",
+            name="ck_tracked_issues_status",
+        ),
+        UniqueConstraint("user_id", "issue_url", name="uq_tracked_issues_user_url"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    watchlist_id: Mapped[int | None] = mapped_column(
+        ForeignKey("watchlists.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    issue_url: Mapped[str] = mapped_column(String(1000), nullable=False)
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    gsoc_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    gsoc_breakdown: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    llm_briefing: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="new", index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="tracked_issues")
+    watchlist: Mapped["Watchlist | None"] = relationship(back_populates="tracked_issues")
+
+
+class PullLintReview(Base):
+    """User-owned saved review history row (strictly scoped by user_id)."""
+
+    __tablename__ = "pull_lint_reviews"
+    __table_args__ = (
+        UniqueConstraint("user_id", "pr_url_or_diff_hash", name="uq_pull_lint_reviews_user_hash"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    pr_url_or_diff_hash: Mapped[str] = mapped_column(String(1000), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    review_output: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        index=True,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="pull_lint_reviews")

@@ -6,7 +6,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.db import init_db
+from app.routes.auth import claim_router, router as auth_router
 from app.routes.reviews import router as reviews_router
+from app.routes.reviews_history import router as reviews_history_router
+from app.routes.sniper import sniper_router, watchlists_router
 from app.routes.webhooks import router as webhooks_router
 from app.schemas import HealthResponse
 
@@ -42,5 +45,10 @@ def health_check() -> HealthResponse:
     )
 
 
+app.include_router(auth_router)
+app.include_router(claim_router)
+app.include_router(reviews_history_router)
+app.include_router(watchlists_router)
+app.include_router(sniper_router)
 app.include_router(reviews_router)
 app.include_router(webhooks_router)

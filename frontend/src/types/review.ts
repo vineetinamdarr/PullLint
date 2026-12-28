@@ -146,3 +146,140 @@ export interface JumpTarget {
   lineNumber: number;
   nonce: number;
 }
+
+export interface AuthUser {
+  id: number;
+  github_id: number;
+  username: string;
+  avatar_url: string | null;
+  created_at: string;
+}
+
+export interface PullLintReviewRecord {
+  id: number;
+  user_id: number;
+  pr_url_or_diff_hash: string;
+  title: string;
+  summary: string | null;
+  review_output: Partial<ReviewDetail> & Record<string, unknown>;
+  created_at: string;
+}
+
+export interface GuestReviewPayload {
+  pr_url_or_diff_hash: string;
+  title: string;
+  summary: string | null;
+  review_output: Partial<ReviewDetail> & Record<string, unknown>;
+}
+
+export interface GuestReviewRecord extends GuestReviewPayload {
+  created_at: string;
+}
+
+export interface HistoryItem {
+  key: string;
+  dbId: number | null;
+  hash: string;
+  sourceType: SourceType;
+  title: string;
+  repoLabel: string;
+  riskScore: number;
+  riskRating: RiskRating;
+  totalAdditions: number;
+  totalDeletions: number;
+  criticalCount: number;
+  warningCount: number;
+  infoCount: number;
+  createdAt: string;
+  isGuest: boolean;
+  summaryText?: string | null;
+}
+
+export type GSoCFitLabel = "High Fit" | "Moderate" | "Low / Risky";
+export type TrackedIssueStatus = "new" | "working" | "dismissed";
+
+export interface Watchlist {
+  id: number;
+  user_id: number;
+  repo_full_name: string;
+  labels: string[];
+  created_at: string;
+}
+
+export interface GSoCScoreBreakdown {
+  active_repo_score: number;
+  active_repo_max: number;
+  active_repo_detail: string;
+  responsiveness_score: number;
+  responsiveness_max: number;
+  responsiveness_detail: string;
+  unclaimed_score: number;
+  unclaimed_max: number;
+  unclaimed_detail: string;
+  scope_score: number;
+  scope_max: number;
+  scope_detail: string;
+  total_score: number;
+  fit_label: GSoCFitLabel;
+  days_since_last_merge: number | null;
+  recent_merges_count: number;
+  median_time_to_first_review_hours: number | null;
+  is_assigned: boolean;
+  has_linked_pr: boolean;
+  has_claim_comment: boolean;
+}
+
+export interface RepoMetrics {
+  has_merged_prs?: boolean;
+  days_since_last_merge?: number | null;
+  recent_merges_count?: number;
+  median_time_to_first_review_hours?: number | null;
+  last_merged_at?: string | null;
+}
+
+export interface SniperIssue {
+  repo_full_name: string;
+  watchlist_id: number;
+  number: number;
+  issue_url: string;
+  title: string;
+  body: string;
+  labels: string[];
+  comments_count: number;
+  created_at: string | null;
+  updated_at: string | null;
+  gsoc_score: number;
+  fit_label: GSoCFitLabel;
+  gsoc_breakdown: GSoCScoreBreakdown;
+  tracked_issue_id: number | null;
+  status: TrackedIssueStatus | null;
+  llm_briefing: string | null;
+}
+
+export interface SniperIssuesResponse {
+  issues: SniperIssue[];
+  filtered_noise_count: number;
+  repo_metrics: Record<string, RepoMetrics>;
+  errors: Array<{ repo_full_name: string; error: string }>;
+}
+
+export interface TrackedIssue {
+  id: number;
+  user_id: number;
+  watchlist_id: number | null;
+  issue_url: string;
+  title: string;
+  gsoc_score: number | null;
+  gsoc_breakdown: GSoCScoreBreakdown | Record<string, unknown> | null;
+  llm_briefing: string | null;
+  status: TrackedIssueStatus;
+  created_at: string;
+}
+
+export interface BriefingResponse {
+  issue_id: number;
+  issue_url: string;
+  llm_briefing: string;
+  model: string;
+  cached: boolean;
+}

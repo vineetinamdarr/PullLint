@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Check,
+  CloudUpload,
   FileDiff,
   GitPullRequest,
   Loader2,
@@ -10,20 +11,25 @@ import {
   X,
 } from "lucide-react";
 
-import type { ReviewSummary } from "../types/review";
+import type { HistoryItem } from "../types/review";
 import { RISK_META, formatRelativeTime } from "../utils/format";
 
 interface SidebarProps {
-  reviews: ReviewSummary[];
-  activeReviewId: number | null;
+  reviews: HistoryItem[];
+  activeReviewKey: string | null;
   loading: boolean;
+  isAuthenticated: boolean;
+  guestClaimCount: number;
+  claiming: boolean;
+  claimNotice: string | null;
   search: string;
   minRisk: number;
-  deletingId: number | null;
+  deletingKey: string | null;
   onSearchChange: (value: string) => void;
   onMinRiskChange: (value: number) => void;
-  onSelectReview: (id: number) => void;
-  onDeleteReview: (id: number) => void;
+  onSelectReview: (item: HistoryItem) => void;
+  onDeleteReview: (item: HistoryItem) => void;
+  onClaimGuestReviews: () => void;
   onNewReview: () => void;
   onCloseMobile?: () => void;
 }
@@ -36,26 +42,31 @@ const RISK_FILTERS = [
 
 export function Sidebar({
   reviews,
-  activeReviewId,
+  activeReviewKey,
   loading,
+  isAuthenticated,
+  guestClaimCount,
+  claiming,
+  claimNotice,
   search,
   minRisk,
-  deletingId,
+  deletingKey,
   onSearchChange,
   onMinRiskChange,
   onSelectReview,
   onDeleteReview,
+  onClaimGuestReviews,
   onNewReview,
   onCloseMobile,
 }: SidebarProps) {
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
 
   return (
     <aside className="flex h-full w-full flex-col border-r border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-4 py-3.5">
-        <div className="flex items-center gap-2">
-          <h2 className="font-display text-sm font-semibold tracking-tight text-ink">
-            History
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="truncate font-display text-sm font-semibold tracking-tight text-ink">
+            My Reviews
           </h2>
           <span className="tabular-nums rounded-full border border-line bg-surface-elevated px-2 py-0.5 font-mono text-[11px] text-ink-muted">
             {reviews.length}
@@ -84,6 +95,48 @@ export function Sidebar({
         </div>
       </div>
 
+      {/* Scope indicator + optional one-click Claim banner */}
+      <div className="border-b border-line px-3 py-2">
+        <div className="flex items-center justify-between font-mono text-[10px] text-ink-faint">
+          <span>{isAuthenticated ? "Account DB · Synced" : "Guest · Local browser only"}</span>
+          {!isAuthenticated && (
+            <span className="rounded border border-line bg-canvas px-1.5 py-px text-[9px] text-ink-muted">
+              localStorage
+            </span>
+          )}
+        </div>
+
+        {isAuthenticated && guestClaimCount > 0 && (
+          <div className="mt-2 rounded-lg border border-emerald-500/35 bg-emerald-500/[0.08] p-2.5">
+            <p className="text-[11px] leading-snug text-emerald-200">
+              Found <strong className="tabular-nums font-semibold">{guestClaimCount}</strong> guest{" "}
+              {guestClaimCount === 1 ? "review" : "reviews"} in this browser.
+            </p>
+            <button
+              type="button"
+              disabled={claiming}
+              onClick={onClaimGuestReviews}
+              className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-500 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:opacity-60"
+            >
+              {claiming ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CloudUpload className="h-3.5 w-3.5" />
+              )}
+              <span>
+                Claim {guestClaimCount} guest {guestClaimCount === 1 ? "review" : "reviews"}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {claimNotice && (
+          <p className="mt-2 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-300">
+            {claimNotice}
+          </p>
+        )}
+      </div>
+
       <div className="space-y-2.5 border-b border-line p-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
@@ -91,8 +144,8 @@ export function Sidebar({
             type="text"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search repo, title, author..."
-            aria-label="Search saved reviews"
+            placeholder="Search repo, title..."
+            aria-label="Search my reviews"
             className="w-full rounded-md border border-line bg-canvas py-1.5 pl-8 pr-7 text-xs text-ink placeholder:text-ink-faint transition-colors focus:border-emerald-500/50"
           />
           {search && (
@@ -147,20 +200,22 @@ export function Sidebar({
             <p className="mt-1 text-[11px] leading-relaxed text-ink-faint">
               {search || minRisk > 0
                 ? "Clear the search or risk filter to see all scans."
-                : "Analyze a GitHub PR or load the sample diff to get started."}
+                : isAuthenticated
+                ? "Analyze a GitHub PR or load the sample diff to save it to your account."
+                : "Guest reviews are stored locally in this browser. Sign in with GitHub to sync."}
             </p>
           </div>
         ) : (
           <ul className="space-y-1">
             {reviews.map((review) => {
-              const isActive = review.id === activeReviewId;
-              const isConfirming = confirmDeleteId === review.id;
-              const isDeleting = deletingId === review.id;
-              const riskStyle = RISK_META[review.risk_rating];
+              const isActive = review.key === activeReviewKey;
+              const isConfirming = confirmDeleteKey === review.key;
+              const isDeleting = deletingKey === review.key;
+              const riskStyle = RISK_META[review.riskRating];
 
               return (
                 <li
-                  key={review.id}
+                  key={review.key}
                   className={`group relative rounded-lg border transition-all ${
                     isActive
                       ? "border-emerald-500/35 bg-surface-elevated shadow-[inset_2px_0_0_#10b981]"
@@ -169,12 +224,12 @@ export function Sidebar({
                 >
                   <button
                     type="button"
-                    onClick={() => onSelectReview(review.id)}
+                    onClick={() => onSelectReview(review)}
                     className="w-full px-3 py-2.5 pr-9 text-left"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        {review.source_type === "github" ? (
+                        {review.sourceType === "github" ? (
                           <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                         ) : (
                           <FileDiff className="h-3.5 w-3.5 shrink-0 text-sky-400" />
@@ -185,39 +240,35 @@ export function Sidebar({
                       </div>
                       <span
                         className={`tabular-nums shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${riskStyle.badgeClass}`}
-                        title={`Risk Score ${review.risk_score} (${review.risk_rating})`}
+                        title={`Risk Score ${review.riskScore} (${review.riskRating})`}
                       >
-                        {review.risk_score}
+                        {review.riskScore}
                       </span>
                     </div>
 
                     <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-ink-faint">
-                      <span className="truncate font-mono">
-                        {review.source_type === "github" && review.repo_owner && review.repo_name
-                          ? `${review.repo_owner}/${review.repo_name}#${review.pr_number}`
-                          : "raw diff"}
-                      </span>
-                      <span className="shrink-0">{formatRelativeTime(review.created_at)}</span>
+                      <span className="truncate font-mono">{review.repoLabel}</span>
+                      <span className="shrink-0">{formatRelativeTime(review.createdAt)}</span>
                     </div>
 
                     <div className="mt-1.5 flex items-center justify-between text-[11px]">
                       <div className="tabular-nums flex items-center gap-1.5 font-mono">
-                        <span className="text-emerald-400">+{review.total_additions}</span>
-                        <span className="text-rose-400">-{review.total_deletions}</span>
+                        <span className="text-emerald-400">+{review.totalAdditions}</span>
+                        <span className="text-rose-400">-{review.totalDeletions}</span>
                       </div>
                       <div className="tabular-nums flex items-center gap-1.5 font-mono text-[10px]">
-                        {review.critical_count > 0 && (
-                          <span className="text-rose-400">{review.critical_count}C</span>
+                        {review.criticalCount > 0 && (
+                          <span className="text-rose-400">{review.criticalCount}C</span>
                         )}
-                        {review.warning_count > 0 && (
-                          <span className="text-amber-400">{review.warning_count}W</span>
+                        {review.warningCount > 0 && (
+                          <span className="text-amber-400">{review.warningCount}W</span>
                         )}
-                        {review.info_count > 0 && (
-                          <span className="text-sky-400">{review.info_count}I</span>
+                        {review.infoCount > 0 && (
+                          <span className="text-sky-400">{review.infoCount}I</span>
                         )}
-                        {review.critical_count === 0 &&
-                          review.warning_count === 0 &&
-                          review.info_count === 0 && (
+                        {review.criticalCount === 0 &&
+                          review.warningCount === 0 &&
+                          review.infoCount === 0 && (
                             <span className="text-emerald-400/80">Clean</span>
                           )}
                       </div>
@@ -236,8 +287,8 @@ export function Sidebar({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setConfirmDeleteId(null);
-                            onDeleteReview(review.id);
+                            setConfirmDeleteKey(null);
+                            onDeleteReview(review);
                           }}
                           aria-label={`Confirm delete ${review.title}`}
                           title="Confirm delete"
@@ -249,7 +300,7 @@ export function Sidebar({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setConfirmDeleteId(null);
+                            setConfirmDeleteKey(null);
                           }}
                           aria-label="Cancel delete"
                           title="Cancel"
@@ -263,7 +314,7 @@ export function Sidebar({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setConfirmDeleteId(review.id);
+                          setConfirmDeleteKey(review.key);
                         }}
                         aria-label={`Delete ${review.title}`}
                         title="Delete review"

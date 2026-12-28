@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Code2,
+  Crosshair,
+  Github,
   KeyRound,
   ListChecks,
   Loader2,
+  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -15,14 +18,17 @@ import {
 
 import {
   ApiError,
+  claimGuestReviews,
   createDiffReview,
   createGithubReview,
   createReviewJob,
-  deleteReview,
+  deleteUserReview,
   getHealth,
   getReview,
   getStoredApiKey,
-  listReviews,
+  getUserReview,
+  listUserReviews,
+  saveUserReview,
   setStoredApiKey,
   streamReviewJob,
   suppressFinding,
@@ -36,18 +42,34 @@ import { GlitchText } from "./components/GlitchText";
 import { InputPanel } from "./components/InputPanel";
 import Magnet from "./components/Magnet";
 import { Sidebar } from "./components/Sidebar";
+import { SniperView } from "./components/SniperView";
 import StrokeText from "./components/StrokeText";
 import { SummaryHeader } from "./components/SummaryHeader";
+import { useAuth } from "./context/AuthContext";
 import type {
+  GuestReviewRecord,
+  HistoryItem,
   JumpTarget,
+  PullLintReviewRecord,
   ReviewDetail,
   ReviewFinding,
   ReviewJobEvent,
-  ReviewSummary,
   Severity,
 } from "./types/review";
+import {
+  clearGuestReviews,
+  dbRecordToHistoryItem,
+  guestRecordToHistoryItem,
+  normalizeStoredReviewDetail,
+  readGuestReviews,
+  removeGuestReview,
+  toClaimPayload,
+  toGuestReviewRecord,
+  upsertGuestReview,
+} from "./utils/guestReviews";
 
 type ActiveTab = "diff" | "findings";
+type WorkspaceMode = "review" | "sniper";
 
 const HISTORY_OPEN_STORAGE_KEY = "pulllint:history-open";
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)";
@@ -118,14 +140,23 @@ const ENGINE_SPECS = [
 ];
 
 export default function App() {
-  const [reviews, setReviews] = useState<ReviewSummary[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(true);
+  const { user, isAuthenticated, loading: authLoading, loginWithGitHub, logout } = useAuth();
+
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
+
+  // Guest (localStorage) + Authenticated (DB /api/reviews) history state
+  const [guestRecords, setGuestRecords] = useState<GuestReviewRecord[]>(() => readGuestReviews());
+  const [dbRecords, setDbRecords] = useState<PullLintReviewRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [claiming, setClaiming] = useState(false);
+  const [claimNotice, setClaimNotice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [minRisk, setMinRisk] = useState(0);
 
   const [activeReview, setActiveReview] = useState<ReviewDetail | null>(null);
+  const [activeReviewKey, setActiveReviewKey] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [suppressingId, setSuppressingId] = useState<number | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
@@ -144,6 +175,7 @@ export default function App() {
   const [apiKeyDraft, setApiKeyDraft] = useState(() => getStoredApiKey());
   const [hasApiKey, setHasApiKey] = useState(() => Boolean(getStoredApiKey()));
   const [authRequiredAlert, setAuthRequiredAlert] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const [isDesktop, setIsDesktop] = useState<boolean>(() => readInitialIsDesktop());
   const [historyOpen, setHistoryOpen] = useState<boolean>(() =>
@@ -155,30 +187,34 @@ export default function App() {
   const activeRequestRef = useRef(0);
   const listRequestRef = useRef(0);
   const jumpNonceRef = useRef(0);
-  const initialSelectionDoneRef = useRef(false);
   const streamAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatar_url]);
 
   const handleApiError = useCallback((err: unknown, fallback: string): string => {
     if (err instanceof ApiError && err.status === 401) {
-      setAuthRequiredAlert(true);
+      if (err.message.toLowerCase().includes("x-pulllint-key")) {
+        setAuthRequiredAlert(true);
+      }
     }
     return err instanceof Error ? err.message : fallback;
   }, []);
 
-  const fetchReviewsList = useCallback(
-    async (searchTerm: string, riskFloor: number) => {
+  const fetchDbReviews = useCallback(
+    async (searchTerm: string) => {
       const reqId = ++listRequestRef.current;
       setHistoryLoading(true);
       try {
-        const items = await listReviews({ search: searchTerm, minRisk: riskFloor });
+        const items = await listUserReviews({ q: searchTerm, limit: 100 });
         if (reqId !== listRequestRef.current) return items;
-        setReviews(items);
-        setGlobalError(null);
+        setDbRecords(items);
         setAuthRequiredAlert(false);
         return items;
       } catch (err) {
         if (reqId !== listRequestRef.current) return [];
-        setGlobalError(handleApiError(err, "Failed to load review history."));
+        setGlobalError(handleApiError(err, "Failed to load saved reviews."));
         return [];
       } finally {
         if (reqId === listRequestRef.current) {
@@ -189,33 +225,27 @@ export default function App() {
     [handleApiError]
   );
 
-  const loadReviewDetail = useCallback(
-    async (id: number) => {
-      const reqId = ++activeRequestRef.current;
-      setDetailLoading(true);
-      setGlobalError(null);
-      try {
-        const detail = await getReview(id);
-        if (reqId !== activeRequestRef.current) return;
-        setActiveReview(detail);
-        setActiveTab("diff");
-        setSeverityFilter("all");
-        setJumpTarget(null);
-      } catch (err) {
-        if (reqId !== activeRequestRef.current) return;
-        if (err instanceof ApiError && err.status === 404) {
-          setActiveReview(null);
-        } else {
-          setGlobalError(handleApiError(err, "Failed to load review details."));
-        }
-      } finally {
-        if (reqId === activeRequestRef.current) {
-          setDetailLoading(false);
-        }
+  // Clean up ?auth=success|error query param after GitHub OAuth redirect
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const authResult = params.get("auth");
+    if (!authResult) return;
+
+    params.delete("auth");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState({}, "", nextUrl);
+
+    if (authResult === "error") {
+      setGlobalError("GitHub sign-in was cancelled or failed. You can continue as a guest.");
+    } else if (authResult === "success" && readGuestReviews().length > 0) {
+      if (window.matchMedia(DESKTOP_MEDIA_QUERY).matches) {
+        setHistoryOpen(true);
+      } else {
+        setMobileSidebarOpen(true);
       }
-    },
-    [handleApiError]
-  );
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -237,19 +267,40 @@ export default function App() {
     };
   }, []);
 
+  // Load strictly user-scoped DB reviews when logged in; read localStorage when guest
   useEffect(() => {
-    const timer = window.setTimeout(async () => {
-      const items = await fetchReviewsList(search, minRisk);
-      if (!initialSelectionDoneRef.current) {
-        initialSelectionDoneRef.current = true;
-        if (items.length > 0 && !search && minRisk === 0) {
-          void loadReviewDetail(items[0].id);
-        }
-      }
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      setDbRecords([]);
+      setGuestRecords(readGuestReviews());
+      setHistoryLoading(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void fetchDbReviews(search);
     }, search ? 240 : 0);
 
     return () => window.clearTimeout(timer);
-  }, [search, minRisk, fetchReviewsList, loadReviewDetail]);
+  }, [authLoading, isAuthenticated, search, fetchDbReviews]);
+
+  const allHistoryItems = useMemo<HistoryItem[]>(() => {
+    const rawItems = isAuthenticated
+      ? dbRecords.map(dbRecordToHistoryItem)
+      : guestRecords.map(guestRecordToHistoryItem);
+
+    const q = search.trim().toLowerCase();
+    return rawItems.filter((item) => {
+      if (item.riskScore < minRisk) return false;
+      if (!isAuthenticated && q) {
+        const hay = `${item.title} ${item.repoLabel} ${item.summaryText ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [dbRecords, guestRecords, isAuthenticated, minRisk, search]);
+
+  const totalHistoryCount = isAuthenticated ? dbRecords.length : guestRecords.length;
 
   const toggleHistory = useCallback(() => {
     if (window.matchMedia(DESKTOP_MEDIA_QUERY).matches) {
@@ -307,6 +358,64 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleHistory]);
 
+  const handleSelectHistoryItem = useCallback(
+    async (item: HistoryItem) => {
+      setWorkspaceMode("review");
+      setGlobalError(null);
+      setClaimNotice(null);
+
+      if (item.isGuest || item.dbId === null) {
+        const record = guestRecords.find((r) => r.pr_url_or_diff_hash === item.hash);
+        if (!record) return;
+        const normalized = normalizeStoredReviewDetail(record.review_output, {
+          id: 0,
+          title: record.title,
+          created_at: record.created_at,
+          hash: record.pr_url_or_diff_hash,
+        });
+        activeRequestRef.current += 1;
+        setDetailLoading(false);
+        setActiveReview(normalized);
+        setActiveReviewKey(item.key);
+        setActiveTab("diff");
+        setSeverityFilter("all");
+        setJumpTarget(null);
+        return;
+      }
+
+      const reqId = ++activeRequestRef.current;
+      setDetailLoading(true);
+      try {
+        const saved = await getUserReview(item.dbId);
+        if (reqId !== activeRequestRef.current) return;
+        const normalized = normalizeStoredReviewDetail(saved.review_output, {
+          id: saved.id,
+          title: saved.title,
+          created_at: saved.created_at,
+          hash: saved.pr_url_or_diff_hash,
+        });
+        setActiveReview(normalized);
+        setActiveReviewKey(`db:${saved.id}`);
+        setActiveTab("diff");
+        setSeverityFilter("all");
+        setJumpTarget(null);
+      } catch (err) {
+        if (reqId !== activeRequestRef.current) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setActiveReview(null);
+          setActiveReviewKey(null);
+        } else {
+          setGlobalError(handleApiError(err, "Failed to load saved review."));
+        }
+      } finally {
+        if (reqId === activeRequestRef.current) {
+          setDetailLoading(false);
+        }
+      }
+    },
+    [guestRecords, handleApiError]
+  );
+
   const handleReviewCreated = useCallback(
     async (created: ReviewDetail) => {
       activeRequestRef.current += 1;
@@ -318,15 +427,35 @@ export default function App() {
       setShowNewModal(false);
       setMobileSidebarOpen(false);
       setApiStatus("online");
+      setWorkspaceMode("review");
+      setClaimNotice(null);
 
-      if (search || minRisk > created.risk_score) {
-        setSearch("");
-        setMinRisk(0);
+      const guestRecord = await toGuestReviewRecord(created);
+      if (isAuthenticated) {
+        try {
+          const saved = await saveUserReview(toClaimPayload(guestRecord));
+          setActiveReviewKey(`db:${saved.id}`);
+          await fetchDbReviews(search);
+        } catch (err) {
+          setActiveReviewKey(null);
+          setGlobalError(
+            handleApiError(
+              err,
+              "Review completed, but saving to your account history failed."
+            )
+          );
+        }
       } else {
-        await fetchReviewsList(search, minRisk);
+        const updated = upsertGuestReview(guestRecord);
+        setGuestRecords(updated);
+        setActiveReviewKey(`guest:${guestRecord.pr_url_or_diff_hash}`);
+      }
+
+      if (minRisk > created.risk_score) {
+        setMinRisk(0);
       }
     },
-    [fetchReviewsList, minRisk, search]
+    [fetchDbReviews, handleApiError, isAuthenticated, minRisk, search]
   );
 
   const runBackgroundJob = async (
@@ -411,74 +540,101 @@ export default function App() {
       setGlobalError(null);
       try {
         const updated = await suppressFinding(findingId, suppress, reason);
-        setActiveReview((prev) => {
-          if (!prev || prev.id !== updated.review_id) return prev;
-          return {
-            ...prev,
-            risk_score: updated.review_risk_score,
-            risk_rating: updated.review_risk_rating,
-            policy_passed: updated.review_policy_passed,
-            critical_count: updated.review_critical_count,
-            warning_count: updated.review_warning_count,
-            info_count: updated.review_info_count,
-            findings: prev.findings.map((item) =>
-              item.id === updated.id
-                ? {
-                    ...item,
-                    is_suppressed: updated.is_suppressed,
-                    suppression_reason: updated.suppression_reason,
-                  }
-                : item
-            ),
-          };
-        });
-        setReviews((prev) =>
-          prev.map((row) =>
-            row.id === updated.review_id
-              ? {
-                  ...row,
-                  risk_score: updated.review_risk_score,
-                  risk_rating: updated.review_risk_rating,
-                  policy_passed: updated.review_policy_passed,
-                  critical_count: updated.review_critical_count,
-                  warning_count: updated.review_warning_count,
-                  info_count: updated.review_info_count,
-                }
-              : row
-          )
-        );
+        const nextDetail: ReviewDetail | null =
+          activeReview && activeReview.id === updated.review_id
+            ? {
+                ...activeReview,
+                risk_score: updated.review_risk_score,
+                risk_rating: updated.review_risk_rating,
+                policy_passed: updated.review_policy_passed,
+                critical_count: updated.review_critical_count,
+                warning_count: updated.review_warning_count,
+                info_count: updated.review_info_count,
+                findings: activeReview.findings.map((item) =>
+                  item.id === updated.id
+                    ? {
+                        ...item,
+                        is_suppressed: updated.is_suppressed,
+                        suppression_reason: updated.suppression_reason,
+                      }
+                    : item
+                ),
+              }
+            : null;
+
+        if (nextDetail) {
+          setActiveReview(nextDetail);
+          if (!isAuthenticated) {
+            const guestRecord = await toGuestReviewRecord(nextDetail);
+            setGuestRecords(upsertGuestReview(guestRecord));
+          }
+        }
       } catch (err) {
         setGlobalError(handleApiError(err, "Failed to update finding suppression."));
       } finally {
         setSuppressingId(null);
       }
     },
-    [handleApiError]
+    [activeReview, handleApiError, isAuthenticated]
   );
 
-  const handleDeleteReview = async (id: number) => {
-    setDeletingId(id);
+  const handleDeleteReview = async (item: HistoryItem) => {
+    setDeletingKey(item.key);
     setGlobalError(null);
     try {
-      await deleteReview(id);
-      const remaining = reviews.filter((item) => item.id !== id);
-      setReviews(remaining);
+      if (item.isGuest || item.dbId === null) {
+        const nextGuest = removeGuestReview(item.hash);
+        setGuestRecords(nextGuest);
+      } else {
+        await deleteUserReview(item.dbId);
+        setDbRecords((prev) => prev.filter((row) => row.id !== item.dbId));
+      }
 
-      if (activeReview?.id === id) {
+      if (activeReviewKey === item.key) {
         activeRequestRef.current += 1;
+        setActiveReview(null);
+        setActiveReviewKey(null);
         setJumpTarget(null);
         setSeverityFilter("all");
-        if (remaining.length > 0) {
-          void loadReviewDetail(remaining[0].id);
-        } else {
-          setActiveReview(null);
-          setDetailLoading(false);
-        }
+        setDetailLoading(false);
       }
     } catch (err) {
       setGlobalError(handleApiError(err, "Failed to delete review."));
     } finally {
-      setDeletingId(null);
+      setDeletingKey(null);
+    }
+  };
+
+  const handleClaimGuestReviews = async () => {
+    if (!isAuthenticated || guestRecords.length === 0 || claiming) return;
+    setClaiming(true);
+    setGlobalError(null);
+    setClaimNotice(null);
+    try {
+      const saved = await claimGuestReviews(guestRecords.map(toClaimPayload));
+      clearGuestReviews();
+      setGuestRecords([]);
+      await fetchDbReviews(search);
+      setClaimNotice(
+        saved.length > 0
+          ? `Claimed ${saved.length} guest ${saved.length === 1 ? "review" : "reviews"} to your account.`
+          : "All guest reviews were already saved in your account."
+      );
+    } catch (err) {
+      setGlobalError(handleApiError(err, "Failed to claim guest reviews."));
+    } finally {
+      setClaiming(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    setDbRecords([]);
+    setClaimNotice(null);
+    setGuestRecords(readGuestReviews());
+    if (activeReviewKey?.startsWith("db:")) {
+      setActiveReview(null);
+      setActiveReviewKey(null);
     }
   };
 
@@ -487,7 +643,9 @@ export default function App() {
     setHasApiKey(Boolean(apiKeyDraft.trim()));
     setShowKeyModal(false);
     setAuthRequiredAlert(false);
-    void fetchReviewsList(search, minRisk);
+    if (isAuthenticated) {
+      void fetchDbReviews(search);
+    }
   };
 
   const handleJumpToFinding = useCallback((finding: ReviewFinding) => {
@@ -513,6 +671,7 @@ export default function App() {
     setSubmitError(null);
     setJobProgress(null);
     setMobileSidebarOpen(false);
+    setWorkspaceMode("review");
     if (activeReview) {
       setShowNewModal(true);
     }
@@ -521,6 +680,8 @@ export default function App() {
   const activeFindingsCount = activeReview
     ? activeReview.findings.filter((f) => !f.is_suppressed).length
     : 0;
+
+  const userInitial = user?.username?.slice(0, 1).toUpperCase() || "G";
 
   return (
     <div className="relative min-h-screen bg-[#05070a] text-ink">
@@ -533,477 +694,586 @@ export default function App() {
         className="fixed inset-0 z-0 opacity-75"
       />
       <div className="relative z-10 flex min-h-screen flex-col">
-      {/* Top header bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-surface/95 px-4 backdrop-blur-sm">
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveReview(null);
-              setJumpTarget(null);
-              setSubmitError(null);
-            }}
-            className="flex items-center gap-2.5 text-left"
-          >
-            <BrandMark />
-            <div className="flex items-baseline gap-2">
-              <span className="font-display text-base font-bold tracking-tight text-ink">
-                PullLint
-              </span>
-              <span className="hidden font-mono text-[10px] uppercase tracking-widest text-ink-faint sm:inline">
-                AST & Policy Workbench
-              </span>
-            </div>
-          </button>
-
-          <Magnet magnetStrength={2} padding={100} wrapperClassName="inline-flex align-middle">
+        {/* Top header bar */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 backdrop-blur-sm sm:px-4">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
-              onClick={toggleHistory}
-              aria-expanded={isDesktop ? historyOpen : mobileSidebarOpen}
-              aria-controls="pulllint-history-sidebar"
-              title="Toggle History sidebar (Ctrl/Cmd + B)"
+              onClick={() => {
+                setWorkspaceMode("review");
+                setActiveReview(null);
+                setActiveReviewKey(null);
+                setJumpTarget(null);
+                setSubmitError(null);
+              }}
+              className="flex shrink-0 items-center gap-2 text-left"
+            >
+              <BrandMark />
+              <div className="flex items-baseline gap-2">
+                <span className="font-display text-base font-bold tracking-tight text-ink">
+                  PullLint
+                </span>
+                <span className="hidden font-mono text-[10px] uppercase tracking-widest text-ink-faint xl:inline">
+                  AST & Policy Workbench
+                </span>
+              </div>
+            </button>
+
+            {/* Compact top-level mode switcher: Review | Sniper */}
+            <nav
+              aria-label="PullLint modules"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-line bg-canvas p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode("review")}
+                aria-current={workspaceMode === "review" ? "page" : undefined}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  workspaceMode === "review"
+                    ? "bg-surface-elevated text-ink ring-1 ring-line-strong"
+                    : "text-ink-muted hover:text-ink"
+                }`}
+              >
+                <Code2
+                  className={`h-3.5 w-3.5 ${
+                    workspaceMode === "review" ? "text-emerald-400" : "text-ink-faint"
+                  }`}
+                />
+                <span>Review</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceMode("sniper")}
+                aria-current={workspaceMode === "sniper" ? "page" : undefined}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  workspaceMode === "sniper"
+                    ? "bg-surface-elevated text-ink ring-1 ring-line-strong"
+                    : "text-ink-muted hover:text-ink"
+                }`}
+              >
+                <Crosshair
+                  className={`h-3.5 w-3.5 ${
+                    workspaceMode === "sniper" ? "text-emerald-400" : "text-ink-faint"
+                  }`}
+                />
+                <span>Sniper</span>
+              </button>
+            </nav>
+
+            <Magnet magnetStrength={2} padding={100} wrapperClassName="inline-flex align-middle">
+              <button
+                type="button"
+                onClick={toggleHistory}
+                aria-expanded={isDesktop ? historyOpen : mobileSidebarOpen}
+                aria-controls="pulllint-history-sidebar"
+                title="Toggle History sidebar (Ctrl/Cmd + B)"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  (isDesktop ? historyOpen : mobileSidebarOpen)
+                    ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
+                    : "border-line bg-canvas text-ink-muted hover:border-line-strong hover:text-ink"
+                }`}
+              >
+                {(isDesktop ? historyOpen : mobileSidebarOpen) ? (
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelLeftOpen className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">History</span>
+                <span className="tabular-nums rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                  {totalHistoryCount}
+                </span>
+              </button>
+            </Magnet>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAuditDrawer(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
+            >
+              <ScrollText className="h-3.5 w-3.5 text-sky-400" />
+              <span className="hidden md:inline">Audit Log</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setApiKeyDraft(getStoredApiKey());
+                setShowKeyModal(true);
+              }}
+              title="Configure optional X-PullLint-Key header"
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                (isDesktop ? historyOpen : mobileSidebarOpen)
-                  ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
+                authRequiredAlert
+                  ? "border-rose-500/45 bg-rose-500/15 text-rose-200"
+                  : hasApiKey
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
                   : "border-line bg-canvas text-ink-muted hover:border-line-strong hover:text-ink"
               }`}
             >
-              {(isDesktop ? historyOpen : mobileSidebarOpen) ? (
-                <PanelLeftClose className="h-3.5 w-3.5" />
-              ) : (
-                <PanelLeftOpen className="h-3.5 w-3.5" />
-              )}
-              <span className="hidden sm:inline">History</span>
-              <span className="tabular-nums rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-                {reviews.length}
+              <KeyRound className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">
+                {authRequiredAlert ? "Key Required" : hasApiKey ? "Key Set" : "API Key"}
               </span>
             </button>
-          </Magnet>
-        </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowAuditDrawer(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
-          >
-            <ScrollText className="h-3.5 w-3.5 text-sky-400" />
-            <span className="hidden sm:inline">Audit Log</span>
-          </button>
+            <div
+              className="hidden items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] xl:inline-flex"
+              title="FastAPI backend status"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  apiStatus === "online"
+                    ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
+                    : apiStatus === "offline"
+                    ? "bg-rose-400"
+                    : "bg-amber-400"
+                }`}
+              />
+              <span className="text-ink-muted">
+                {apiStatus === "online"
+                  ? "API Online"
+                  : apiStatus === "offline"
+                  ? "API Offline"
+                  : "Checking"}
+              </span>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setApiKeyDraft(getStoredApiKey());
-              setShowKeyModal(true);
-            }}
-            title="Configure optional X-PullLint-Key header"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              authRequiredAlert
-                ? "border-rose-500/45 bg-rose-500/15 text-rose-200"
-                : hasApiKey
-                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
-                : "border-line bg-canvas text-ink-muted hover:border-line-strong hover:text-ink"
+            {/* GitHub Sign-In / Authenticated User Pill */}
+            {authLoading ? (
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink-faint">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              </span>
+            ) : isAuthenticated && user ? (
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas py-1 pl-1.5 pr-1.5">
+                {user.avatar_url && !avatarFailed ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={`${user.username} avatar`}
+                    onError={() => setAvatarFailed(true)}
+                    className="h-5 w-5 rounded-full border border-line-strong object-cover"
+                  />
+                ) : (
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/20 font-mono text-[10px] font-semibold text-emerald-300">
+                    {userInitial}
+                  </span>
+                )}
+                <span className="hidden max-w-[104px] truncate font-mono text-[11px] text-ink sm:inline">
+                  {user.username}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  aria-label="Sign out"
+                  title="Sign out"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors hover:bg-surface-elevated hover:text-rose-300"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">Sign out</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={loginWithGitHub}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-medium text-emerald-200 transition-colors hover:bg-emerald-500/20"
+              >
+                <Github className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Sign in with GitHub</span>
+              </button>
+            )}
+
+            {workspaceMode === "review" && activeReview && (
+              <button
+                type="button"
+                onClick={openNewReview}
+                className="hover-lift inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">New Review</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        <div className="flex min-h-0 flex-1">
+          {/* Desktop Collapsible Sidebar */}
+          <div
+            id="pulllint-history-sidebar"
+            aria-hidden={!historyOpen}
+            className={`hidden shrink-0 overflow-hidden transition-[width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none lg:block ${
+              historyOpen
+                ? "w-[290px] opacity-100"
+                : "pointer-events-none invisible w-0 opacity-0"
             }`}
           >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">
-              {authRequiredAlert ? "Key Required" : hasApiKey ? "Key Set" : "API Key"}
-            </span>
-          </button>
-
-          <div
-            className="hidden items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 py-1 font-mono text-[11px] md:inline-flex"
-            title="FastAPI backend status"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                apiStatus === "online"
-                  ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
-                  : apiStatus === "offline"
-                  ? "bg-rose-400"
-                  : "bg-amber-400"
-              }`}
-            />
-            <span className="text-ink-muted">
-              {apiStatus === "online"
-                ? "API Online"
-                : apiStatus === "offline"
-                ? "API Offline"
-                : "Checking"}
-            </span>
-          </div>
-
-          {activeReview && (
-            <button
-              type="button"
-              onClick={openNewReview}
-              className="hover-lift inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">New Review</span>
-            </button>
-          )}
-        </div>
-      </header>
-
-      <div className="flex min-h-0 flex-1">
-        {/* Desktop Collapsible Sidebar */}
-        <div
-          id="pulllint-history-sidebar"
-          aria-hidden={!historyOpen}
-          className={`hidden shrink-0 overflow-hidden transition-[width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none lg:block ${
-            historyOpen
-              ? "w-[290px] opacity-100"
-              : "pointer-events-none invisible w-0 opacity-0"
-          }`}
-        >
-          <div className="sticky top-14 h-[calc(100vh-3.5rem)] w-[290px]">
-            <Sidebar
-              reviews={reviews}
-              activeReviewId={activeReview?.id ?? null}
-              loading={historyLoading}
-              search={search}
-              minRisk={minRisk}
-              deletingId={deletingId}
-              onSearchChange={setSearch}
-              onMinRiskChange={setMinRisk}
-              onSelectReview={(id) => void loadReviewDetail(id)}
-              onDeleteReview={(id) => void handleDeleteReview(id)}
-              onNewReview={openNewReview}
-            />
-          </div>
-        </div>
-
-        {/* Mobile Sidebar Drawer */}
-        {mobileSidebarOpen && (
-          <div className="fixed inset-0 z-40 flex lg:hidden">
-            <div
-              className="fixed inset-0 bg-black/70 backdrop-blur-[1px]"
-              onClick={() => setMobileSidebarOpen(false)}
-            />
-            <div className="relative z-10 h-full w-80 max-w-[88vw] shadow-2xl">
+            <div className="sticky top-14 h-[calc(100vh-3.5rem)] w-[290px]">
               <Sidebar
-                reviews={reviews}
-                activeReviewId={activeReview?.id ?? null}
+                reviews={allHistoryItems}
+                activeReviewKey={activeReviewKey}
                 loading={historyLoading}
+                isAuthenticated={isAuthenticated}
+                guestClaimCount={guestRecords.length}
+                claiming={claiming}
+                claimNotice={claimNotice}
                 search={search}
                 minRisk={minRisk}
-                deletingId={deletingId}
+                deletingKey={deletingKey}
                 onSearchChange={setSearch}
                 onMinRiskChange={setMinRisk}
-                onSelectReview={(id) => {
-                  setMobileSidebarOpen(false);
-                  void loadReviewDetail(id);
-                }}
-                onDeleteReview={(id) => void handleDeleteReview(id)}
+                onSelectReview={(item) => void handleSelectHistoryItem(item)}
+                onDeleteReview={(item) => void handleDeleteReview(item)}
+                onClaimGuestReviews={() => void handleClaimGuestReviews()}
                 onNewReview={openNewReview}
-                onCloseMobile={() => setMobileSidebarOpen(false)}
+              />
+            </div>
+          </div>
+
+          {/* Mobile Sidebar Drawer */}
+          {mobileSidebarOpen && (
+            <div className="fixed inset-0 z-40 flex lg:hidden">
+              <div
+                className="fixed inset-0 bg-black/70 backdrop-blur-[1px]"
+                onClick={() => setMobileSidebarOpen(false)}
+              />
+              <div className="relative z-10 h-full w-80 max-w-[88vw] shadow-2xl">
+                <Sidebar
+                  reviews={allHistoryItems}
+                  activeReviewKey={activeReviewKey}
+                  loading={historyLoading}
+                  isAuthenticated={isAuthenticated}
+                  guestClaimCount={guestRecords.length}
+                  claiming={claiming}
+                  claimNotice={claimNotice}
+                  search={search}
+                  minRisk={minRisk}
+                  deletingKey={deletingKey}
+                  onSearchChange={setSearch}
+                  onMinRiskChange={setMinRisk}
+                  onSelectReview={(item) => {
+                    setMobileSidebarOpen(false);
+                    void handleSelectHistoryItem(item);
+                  }}
+                  onDeleteReview={(item) => void handleDeleteReview(item)}
+                  onClaimGuestReviews={() => void handleClaimGuestReviews()}
+                  onNewReview={openNewReview}
+                  onCloseMobile={() => setMobileSidebarOpen(false)}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Main Workspace */}
+          <main className="min-w-0 flex-1">
+            {globalError && (
+              <div className="mx-auto max-w-[1440px] px-4 pt-4 sm:px-6">
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                    <span>{globalError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setGlobalError(null)}
+                    aria-label="Dismiss error"
+                    className="text-rose-300/80 hover:text-rose-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {workspaceMode === "sniper" ? (
+              <SniperView
+                isAuthenticated={isAuthenticated}
+                authLoading={authLoading}
+                onLoginWithGitHub={loginWithGitHub}
+              />
+            ) : detailLoading ? (
+              <div className="flex h-[calc(100vh-3.5rem)] flex-col items-center justify-center gap-3 text-sm text-ink-muted">
+                <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
+                <span>Loading diff & static findings...</span>
+              </div>
+            ) : activeReview ? (
+              <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
+                <SummaryHeader
+                  review={activeReview}
+                  onJumpToSeverity={handleJumpToSeverity}
+                  onExportError={(msg) => setGlobalError(msg)}
+                />
+
+                {/* Workspace Tabs */}
+                <div className="flex items-center justify-between border-b border-line">
+                  <div
+                    role="tablist"
+                    aria-label="Review workspace tabs"
+                    className="flex items-center gap-1"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "diff"}
+                      onClick={() => setActiveTab("diff")}
+                      className={`relative inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+                        activeTab === "diff" ? "text-ink" : "text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      <Code2 className="h-4 w-4" />
+                      Diff View
+                      <span className="tabular-nums rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                        {activeReview.total_files}
+                      </span>
+                      {activeTab === "diff" && (
+                        <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-emerald-400" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "findings"}
+                      onClick={() => setActiveTab("findings")}
+                      className={`relative inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+                        activeTab === "findings" ? "text-ink" : "text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      <ListChecks className="h-4 w-4" />
+                      All Findings
+                      <span
+                        className={`tabular-nums rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                          activeFindingsCount > 0
+                            ? "bg-rose-500/15 text-rose-300"
+                            : "bg-emerald-500/15 text-emerald-300"
+                        }`}
+                      >
+                        {activeFindingsCount}
+                      </span>
+                      {activeTab === "findings" && (
+                        <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-emerald-400" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {activeTab === "diff" ? (
+                  <DiffViewer
+                    files={activeReview.files}
+                    findings={activeReview.findings}
+                    jumpTarget={jumpTarget}
+                    hideSuppressed={hideSuppressed}
+                    suppressingId={suppressingId}
+                    onHideSuppressedChange={setHideSuppressed}
+                    onToggleSuppress={handleToggleSuppress}
+                    onJumpConsumed={handleJumpConsumed}
+                  />
+                ) : (
+                  <FindingsList
+                    findings={activeReview.findings}
+                    severityFilter={severityFilter}
+                    hideSuppressed={hideSuppressed}
+                    suppressingId={suppressingId}
+                    onSeverityFilterChange={setSeverityFilter}
+                    onHideSuppressedChange={setHideSuppressed}
+                    onToggleSuppress={handleToggleSuppress}
+                    onJumpToFinding={handleJumpToFinding}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="bg-engineering-grid min-h-[calc(100vh-3.5rem)]">
+                <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-14">
+                  <div className="animate-fade-up max-w-2xl">
+                    <div className="group inline-flex max-w-full items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[10px] font-medium text-emerald-300 transition-colors hover:border-emerald-400/50 sm:text-[11px]">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      <GlitchText text="AST + policy static analysis · FastAPI + SSE" />
+                    </div>
+
+                    <h1 className="mt-4 font-display text-3xl font-bold leading-[1.08] tracking-tight text-ink sm:text-4xl lg:text-[44px]">
+                      <CipherReveal text="Inspect PR risk before code lands on main." />
+                    </h1>
+
+                    <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
+                      Analyze any public GitHub Pull Request or raw{" "}
+                      <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-ink">
+                        git diff
+                      </code>{" "}
+                      with optional{" "}
+                      <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-ink">
+                        .pulllint.yml
+                      </code>{" "}
+                      policies, Python AST checks, dependency drift detection, live SSE jobs, and
+                      SARIF/Markdown exports.
+                    </p>
+                  </div>
+
+                  <div className="animate-fade-up-delay-1 mt-7">
+                    <InputPanel
+                      submitting={submitting}
+                      error={submitError}
+                      jobProgress={jobProgress}
+                      onClearError={() => setSubmitError(null)}
+                      onSubmitGithub={handleSubmitGithub}
+                      onSubmitDiff={handleSubmitDiff}
+                    />
+                  </div>
+
+                  <div className="animate-fade-up-delay-2 mt-6 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3">
+                    {ENGINE_SPECS.map((spec) => (
+                      <div key={spec.label} className="bg-surface/90 px-4 py-3.5">
+                        <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
+                          {spec.label}
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-start">
+                          <StrokeText
+                            text={spec.value}
+                            fontSize={26}
+                            fontWeight={700}
+                            letterSpacing={-0.5}
+                            strokeColor="#34d399"
+                            fillColor="#e6ebf2"
+                            strokeWidth={1.2}
+                            fillMode="wipe"
+                            trigger="mount"
+                            hoverRedraw={true}
+                            className="spec-stroke-text"
+                          />
+                        </div>
+                        <div className="mt-1 font-mono text-[11px] text-ink-muted">
+                          {spec.detail}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
+
+        {/* New Review Modal */}
+        {showNewModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Run a new review"
+            onClick={() => setShowNewModal(false)}
+          >
+            <div
+              className="animate-modal-enter w-full max-w-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-2 flex items-center justify-between px-1">
+                <h2 className="font-display text-base font-semibold text-ink">
+                  Run a New Review
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowNewModal(false)}
+                  aria-label="Close modal"
+                  className="rounded-md p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <InputPanel
+                compact
+                submitting={submitting}
+                error={submitError}
+                jobProgress={jobProgress}
+                onClearError={() => setSubmitError(null)}
+                onSubmitGithub={handleSubmitGithub}
+                onSubmitDiff={handleSubmitDiff}
               />
             </div>
           </div>
         )}
 
-        {/* Main Workspace */}
-        <main className="min-w-0 flex-1">
-          {globalError && (
-            <div className="mx-auto max-w-[1440px] px-4 pt-4 sm:px-6">
-              <div
-                role="alert"
-                className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
-              >
+        {/* API Key Modal */}
+        {showKeyModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Configure PullLint API key"
+            onClick={() => setShowKeyModal(false)}
+          >
+            <div
+              className="animate-modal-enter w-full max-w-md rounded-xl border border-line bg-surface p-5 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                  <span>{globalError}</span>
+                  <KeyRound className="h-4 w-4 text-emerald-400" />
+                  <h2 className="font-display text-sm font-semibold text-ink">
+                    Workspace API Key
+                  </h2>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setGlobalError(null)}
-                  aria-label="Dismiss error"
-                  className="text-rose-300/80 hover:text-rose-200"
+                  onClick={() => setShowKeyModal(false)}
+                  aria-label="Close API key settings"
+                  className="rounded-md p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+                Only required when the backend runs with{" "}
+                <code className="rounded bg-surface-elevated px-1 py-0.5 font-mono text-[11px] text-ink">
+                  REQUIRE_AUTH=true
+                </code>
+                . Stored locally in your browser and sent via{" "}
+                <code className="rounded bg-surface-elevated px-1 py-0.5 font-mono text-[11px] text-ink">
+                  X-PullLint-Key
+                </code>
+                .
+              </p>
+              <input
+                type="password"
+                value={apiKeyDraft}
+                onChange={(e) => setApiKeyDraft(e.target.value)}
+                placeholder="Enter API key (leave blank to clear)"
+                className="mt-3 w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-faint focus:border-emerald-500/60"
+              />
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setApiKeyDraft("");
+                    setStoredApiKey("");
+                    setHasApiKey(false);
+                    setShowKeyModal(false);
+                    if (isAuthenticated) {
+                      void fetchDbReviews(search);
+                    }
+                  }}
+                  className="rounded-md border border-line bg-canvas px-3 py-1.5 text-xs text-ink-muted hover:text-ink"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveApiKey}
+                  className="rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+                >
+                  Save Key
                 </button>
               </div>
             </div>
-          )}
-
-          {detailLoading ? (
-            <div className="flex h-[calc(100vh-3.5rem)] flex-col items-center justify-center gap-3 text-sm text-ink-muted">
-              <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
-              <span>Loading diff & static findings...</span>
-            </div>
-          ) : activeReview ? (
-            <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
-              <SummaryHeader
-                review={activeReview}
-                onJumpToSeverity={handleJumpToSeverity}
-                onExportError={(msg) => setGlobalError(msg)}
-              />
-
-              {/* Workspace Tabs */}
-              <div className="flex items-center justify-between border-b border-line">
-                <div role="tablist" aria-label="Review workspace tabs" className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === "diff"}
-                    onClick={() => setActiveTab("diff")}
-                    className={`relative inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-                      activeTab === "diff" ? "text-ink" : "text-ink-muted hover:text-ink"
-                    }`}
-                  >
-                    <Code2 className="h-4 w-4" />
-                    Diff View
-                    <span className="tabular-nums rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-                      {activeReview.total_files}
-                    </span>
-                    {activeTab === "diff" && (
-                      <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-emerald-400" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === "findings"}
-                    onClick={() => setActiveTab("findings")}
-                    className={`relative inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-                      activeTab === "findings" ? "text-ink" : "text-ink-muted hover:text-ink"
-                    }`}
-                  >
-                    <ListChecks className="h-4 w-4" />
-                    All Findings
-                    <span
-                      className={`tabular-nums rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                        activeFindingsCount > 0
-                          ? "bg-rose-500/15 text-rose-300"
-                          : "bg-emerald-500/15 text-emerald-300"
-                      }`}
-                    >
-                      {activeFindingsCount}
-                    </span>
-                    {activeTab === "findings" && (
-                      <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-emerald-400" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {activeTab === "diff" ? (
-                <DiffViewer
-                  files={activeReview.files}
-                  findings={activeReview.findings}
-                  jumpTarget={jumpTarget}
-                  hideSuppressed={hideSuppressed}
-                  suppressingId={suppressingId}
-                  onHideSuppressedChange={setHideSuppressed}
-                  onToggleSuppress={handleToggleSuppress}
-                  onJumpConsumed={handleJumpConsumed}
-                />
-              ) : (
-                <FindingsList
-                  findings={activeReview.findings}
-                  severityFilter={severityFilter}
-                  hideSuppressed={hideSuppressed}
-                  suppressingId={suppressingId}
-                  onSeverityFilterChange={setSeverityFilter}
-                  onHideSuppressedChange={setHideSuppressed}
-                  onToggleSuppress={handleToggleSuppress}
-                  onJumpToFinding={handleJumpToFinding}
-                />
-              )}
-            </div>
-          ) : (
-            <div className="bg-engineering-grid min-h-[calc(100vh-3.5rem)]">
-              <div className="mx-auto max-w-4xl px-4 py-10 sm:px-8 sm:py-14">
-                <div className="animate-fade-up max-w-2xl">
-                  <div className="group inline-flex max-w-full items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[10px] font-medium text-emerald-300 transition-colors hover:border-emerald-400/50 sm:text-[11px]">
-                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                    <GlitchText text="AST + policy static analysis · FastAPI + SSE" />
-                  </div>
-
-                  <h1 className="mt-4 font-display text-3xl font-bold leading-[1.08] tracking-tight text-ink sm:text-4xl lg:text-[44px]">
-                    <CipherReveal text="Inspect PR risk before code lands on main." />
-                  </h1>
-
-                  <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
-                    Analyze any public GitHub Pull Request or raw{" "}
-                    <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-ink">
-                      git diff
-                    </code>{" "}
-                    with optional{" "}
-                    <code className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-ink">
-                      .pulllint.yml
-                    </code>{" "}
-                    policies, Python AST checks, dependency drift detection, live SSE jobs, and
-                    SARIF/Markdown exports.
-                  </p>
-                </div>
-
-                <div className="animate-fade-up-delay-1 mt-7">
-                  <InputPanel
-                    submitting={submitting}
-                    error={submitError}
-                    jobProgress={jobProgress}
-                    onClearError={() => setSubmitError(null)}
-                    onSubmitGithub={handleSubmitGithub}
-                    onSubmitDiff={handleSubmitDiff}
-                  />
-                </div>
-
-                <div className="animate-fade-up-delay-2 mt-6 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3">
-                  {ENGINE_SPECS.map((spec) => (
-                    <div key={spec.label} className="bg-surface/90 px-4 py-3.5">
-                      <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                        {spec.label}
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-start">
-                        <StrokeText
-                          text={spec.value}
-                          fontSize={26}
-                          fontWeight={700}
-                          letterSpacing={-0.5}
-                          strokeColor="#34d399"
-                          fillColor="#e6ebf2"
-                          strokeWidth={1.2}
-                          fillMode="wipe"
-                          trigger="mount"
-                          hoverRedraw={true}
-                          className="spec-stroke-text"
-                        />
-                      </div>
-                      <div className="mt-1 font-mono text-[11px] text-ink-muted">
-                        {spec.detail}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </main>
-      </div>
-
-      {/* New Review Modal */}
-      {showNewModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Run a new review"
-          onClick={() => setShowNewModal(false)}
-        >
-          <div
-            className="animate-modal-enter w-full max-w-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-2 flex items-center justify-between px-1">
-              <h2 className="font-display text-base font-semibold text-ink">
-                Run a New Review
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowNewModal(false)}
-                aria-label="Close modal"
-                className="rounded-md p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <InputPanel
-              compact
-              submitting={submitting}
-              error={submitError}
-              jobProgress={jobProgress}
-              onClearError={() => setSubmitError(null)}
-              onSubmitGithub={handleSubmitGithub}
-              onSubmitDiff={handleSubmitDiff}
-            />
           </div>
-        </div>
-      )}
+        )}
 
-      {/* API Key Modal */}
-      {showKeyModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Configure PullLint API key"
-          onClick={() => setShowKeyModal(false)}
-        >
-          <div
-            className="animate-modal-enter w-full max-w-md rounded-xl border border-line bg-surface p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-emerald-400" />
-                <h2 className="font-display text-sm font-semibold text-ink">
-                  Workspace API Key
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowKeyModal(false)}
-                aria-label="Close API key settings"
-                className="rounded-md p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-ink-muted">
-              Only required when the backend runs with{" "}
-              <code className="rounded bg-surface-elevated px-1 py-0.5 font-mono text-[11px] text-ink">
-                REQUIRE_AUTH=true
-              </code>
-              . Stored locally in your browser and sent via{" "}
-              <code className="rounded bg-surface-elevated px-1 py-0.5 font-mono text-[11px] text-ink">
-                X-PullLint-Key
-              </code>
-              .
-            </p>
-            <input
-              type="password"
-              value={apiKeyDraft}
-              onChange={(e) => setApiKeyDraft(e.target.value)}
-              placeholder="Enter API key (leave blank to clear)"
-              className="mt-3 w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-faint focus:border-emerald-500/60"
-            />
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setApiKeyDraft("");
-                  setStoredApiKey("");
-                  setHasApiKey(false);
-                  setShowKeyModal(false);
-                  void fetchReviewsList(search, minRisk);
-                }}
-                className="rounded-md border border-line bg-canvas px-3 py-1.5 text-xs text-ink-muted hover:text-ink"
-              >
-                Clear
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveApiKey}
-                className="rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
-              >
-                Save Key
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Audit Log Slide-Over Drawer */}
-      <AuditDrawer
-        open={showAuditDrawer}
-        onClose={() => setShowAuditDrawer(false)}
-        onAuthError={() => setAuthRequiredAlert(true)}
-      />
+        {/* Audit Log Slide-Over Drawer */}
+        <AuditDrawer
+          open={showAuditDrawer}
+          onClose={() => setShowAuditDrawer(false)}
+          onAuthError={() => setAuthRequiredAlert(true)}
+        />
       </div>
     </div>
   );

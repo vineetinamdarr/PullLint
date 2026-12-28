@@ -1,17 +1,25 @@
 import type {
   AuditLogEntry,
+  AuthUser,
+  BriefingResponse,
   DeleteReviewResponse,
   ExportFormat,
+  GuestReviewPayload,
   HealthResponse,
+  PullLintReviewRecord,
   ReviewDetail,
   ReviewJob,
   ReviewJobEvent,
   ReviewSummary,
+  SniperIssuesResponse,
   SuppressFindingResponse,
+  TrackedIssue,
+  TrackedIssueStatus,
+  Watchlist,
 } from "../types/review";
 
 const rawBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "";
-const API_BASE_URL = rawBaseUrl.replace(/\/+$/, "");
+export const API_BASE_URL = rawBaseUrl.replace(/\/+$/, "");
 const API_KEY_STORAGE_KEY = "pulllint_api_key";
 
 export function getStoredApiKey(): string {
@@ -73,6 +81,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, {
+      credentials: "include",
       ...init,
       headers: {
         "Content-Type": "application/json",
@@ -170,6 +179,7 @@ export async function downloadExport(reviewId: number, format: ExportFormat): Pr
   let response: Response;
   try {
     response = await fetch(url, {
+      credentials: "include",
       headers: { ...authHeaders() },
     });
   } catch {
@@ -223,6 +233,7 @@ export async function streamReviewJob(
   let response: Response;
   try {
     response = await fetch(url, {
+      credentials: "include",
       headers: {
         Accept: "text/event-stream",
         ...authHeaders(),
@@ -296,4 +307,144 @@ export async function streamReviewJob(
 
 export function listAuditLogs(limit = 50): Promise<AuditLogEntry[]> {
   return request<AuditLogEntry[]>(`/api/v1/audit?limit=${limit}`);
+}
+
+// ---------------------------------------------------------------------------
+// Auth & Session (/api/auth)
+// ---------------------------------------------------------------------------
+
+export function getGitHubLoginUrl(): string {
+  return `${API_BASE_URL}/api/auth/github`;
+}
+
+export function getMe(): Promise<AuthUser> {
+  return request<AuthUser>("/api/auth/me");
+}
+
+export function logoutSession(): Promise<{ logged_out: boolean }> {
+  return request<{ logged_out: boolean }>("/api/auth/logout", {
+    method: "POST",
+  });
+}
+
+// ---------------------------------------------------------------------------
+// User-Scoped Review History (/api/reviews)
+// ---------------------------------------------------------------------------
+
+export interface ListUserReviewsParams {
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export function listUserReviews(
+  params: ListUserReviewsParams = {}
+): Promise<PullLintReviewRecord[]> {
+  const query = new URLSearchParams();
+  if (params.q && params.q.trim()) {
+    query.set("q", params.q.trim());
+  }
+  if (typeof params.limit === "number") {
+    query.set("limit", String(params.limit));
+  }
+  if (typeof params.offset === "number" && params.offset > 0) {
+    query.set("offset", String(params.offset));
+  }
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return request<PullLintReviewRecord[]>(`/api/reviews${suffix}`);
+}
+
+export function getUserReview(id: number): Promise<PullLintReviewRecord> {
+  return request<PullLintReviewRecord>(`/api/reviews/${id}`);
+}
+
+export function saveUserReview(payload: GuestReviewPayload): Promise<PullLintReviewRecord> {
+  return request<PullLintReviewRecord>("/api/reviews", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteUserReview(id: number): Promise<DeleteReviewResponse> {
+  return request<DeleteReviewResponse>(`/api/reviews/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export function claimGuestReviews(
+  payloads: GuestReviewPayload[]
+): Promise<PullLintReviewRecord[]> {
+  return request<PullLintReviewRecord[]>("/api/reviews/claim", {
+    method: "POST",
+    body: JSON.stringify(payloads),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// IssueSniper Watchlists & Issues (/api/watchlists, /api/sniper)
+// ---------------------------------------------------------------------------
+
+export function listWatchlists(): Promise<Watchlist[]> {
+  return request<Watchlist[]>("/api/watchlists");
+}
+
+export function createWatchlist(
+  repoFullName: string,
+  labels: string[] = []
+): Promise<Watchlist> {
+  return request<Watchlist>("/api/watchlists", {
+    method: "POST",
+    body: JSON.stringify({
+      repo_full_name: repoFullName,
+      labels,
+    }),
+  });
+}
+
+export function deleteWatchlist(id: number): Promise<DeleteReviewResponse> {
+  return request<DeleteReviewResponse>(`/api/watchlists/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchSniperIssues(watchlistId?: number | null): Promise<SniperIssuesResponse> {
+  const suffix =
+    typeof watchlistId === "number" ? `?watchlist_id=${encodeURIComponent(String(watchlistId))}` : "";
+  return request<SniperIssuesResponse>(`/api/sniper/issues${suffix}`);
+}
+
+export interface TrackIssuePayload {
+  watchlist_id?: number | null;
+  issue_url: string;
+  title: string;
+  gsoc_score?: number | null;
+  gsoc_breakdown?: Record<string, unknown> | null;
+  status?: TrackedIssueStatus;
+}
+
+export function trackSniperIssue(payload: TrackIssuePayload): Promise<TrackedIssue> {
+  return request<TrackedIssue>("/api/sniper/issues/track", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTrackedIssueStatus(
+  issueId: number,
+  status: TrackedIssueStatus
+): Promise<TrackedIssue> {
+  return request<TrackedIssue>(`/api/sniper/issues/${issueId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+}
+
+export function generateIssueBriefing(
+  issueId: number,
+  refresh = false
+): Promise<BriefingResponse> {
+  const suffix = refresh ? "?refresh=true" : "";
+  return request<BriefingResponse>(`/api/sniper/issues/${issueId}/briefing${suffix}`, {
+    method: "POST",
+  });
 }
