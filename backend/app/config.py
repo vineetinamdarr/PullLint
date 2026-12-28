@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     max_claim_item_bytes: int = 512 * 1024  # 512 KB
     sniper_cache_ttl_seconds: int = 1200  # 20 minutes
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_api_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     gemini_timeout_seconds: float = 30.0
     require_auth: bool = False
@@ -89,7 +89,7 @@ class Settings(BaseSettings):
                 cleaned = cleaned[7:].lstrip("/")
             if cleaned.endswith(":generateContent"):
                 cleaned = cleaned[: -len(":generateContent")].strip("/")
-            return cleaned or "gemini-2.5-flash"
+            return cleaned or "gemini-3.5-flash-lite"
         return value
 
     @field_validator(

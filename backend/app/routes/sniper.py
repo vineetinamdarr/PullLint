@@ -816,7 +816,7 @@ def _normalize_gemini_model(raw_model: str) -> str:
         cleaned = cleaned[7:].lstrip("/")
     if cleaned.endswith(":generateContent"):
         cleaned = cleaned[: -len(":generateContent")].strip("/")
-    return cleaned or "gemini-2.5-flash"
+    return cleaned or "gemini-3.5-flash-lite"
 
 
 def _build_gemini_generate_url(base_url: str, raw_model: str) -> str:
