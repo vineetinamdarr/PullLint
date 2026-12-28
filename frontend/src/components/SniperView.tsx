@@ -42,6 +42,7 @@ import type {
 } from "../types/review";
 import { formatRelativeTime } from "../utils/format";
 import { BriefingDrawer } from "./BriefingDrawer";
+import { GlyphLottery } from "./GlyphLottery";
 import { HeroDotGrid } from "./HeroDotGrid";
 
 interface SniperViewProps {
@@ -566,7 +567,11 @@ export function SniperView({
                 Preview · Sample issues
               </span>
               <h1 className="font-display text-3xl font-bold leading-tight tracking-tight text-ink sm:text-4xl">
-                Find unclaimed issues worth your time.
+                <GlyphLottery
+                  text="Find unclaimed issues worth your time."
+                  accentColor="#57ffc1"
+                  direction="center"
+                />
               </h1>
               <p className="text-sm leading-relaxed text-ink-muted">
                 PullLint filters out assigned issues, linked PRs, and claim noise — then scores
