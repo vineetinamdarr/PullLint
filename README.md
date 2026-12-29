@@ -9,14 +9,6 @@
 - **GitHub OAuth & User Persistence:** Account-scoped watchlists, tracked issues, review history, and encrypted token handling (with anonymous diff/sample scans still available).
 - **Graphite & Mint UI:** Built with React, TypeScript, Tailwind CSS, Space Grotesk, IBM Plex Sans, and JetBrains Mono—including a `GlyphLottery` headline animation and a `DotGrid` backdrop on unauthenticated landing views.
 
-## Screenshots
-
-> _Replace these placeholders with screenshots of your local run._
-
-- `docs/screenshots/workbench.png` — Review workbench (GitHub PR URL, Raw Diff, optional `.pulllint.yml`, live SSE toggle)
-- `docs/screenshots/diff-split.png` — Split diff viewer with inline finding callouts & Mute/Restore controls
-- `docs/screenshots/sniper-queue.png` — IssueSniper queue with fit scores, workflow controls, and Gemini briefings
-
 ## Architecture
 
 ```mermaid
