@@ -1,29 +1,38 @@
 # PullLint
 
-**Automated PR & Static Code Review Workbench.** PullLint analyzes public GitHub Pull Requests or raw `git diff` payloads using deterministic Python static-analysis rules, AST inspection, dependency-diff checks, and optional `.pulllint.yml` repository policies. It computes a **0–100 PR Risk Score**, supports **ETag-cached ingestion**, **async SSE jobs**, **HMAC-verified GitHub webhooks**, **baseline finding suppression**, **audit logs**, and **SARIF 2.1.0 / Markdown / JSON exports**.
+**Automated PR Risk & IssueSniper Workbench.** PullLint analyzes public GitHub Pull Requests or raw `git diff` payloads using deterministic Python static-analysis rules, AST inspection, dependency-diff checks, and optional `.pulllint.yml` repository policies—paired with **IssueSniper** for discovering unclaimed, high-fit issues and **Gemini (`gemini-3.5-flash-lite`)** briefings. It computes a **0–100 PR Risk Score**, supports **ETag-cached ingestion**, **async SSE jobs**, **HMAC-verified GitHub webhooks**, **baseline finding suppression**, **audit logs**, and **SARIF 2.1.0 / Markdown / JSON exports**.
+
+## Highlights
+
+- **PR Risk & Diff Review:** Analyze GitHub PR URLs or pasted diffs with inline severity callouts, baseline suppression, and risk recalculation.
+- **IssueSniper Workspace:** Surfaces unclaimed issues with a 4-part fit breakdown, watched-repo activity/response context, and `New -> Working -> PR Opened -> Merged` workflow tracking.
+- **GitHub OAuth & User Persistence:** Account-scoped watchlists, tracked issues, review history, and encrypted token handling (with anonymous diff/sample scans still available).
+- **Graphite & Mint UI:** Built with React, TypeScript, Tailwind CSS, Space Grotesk, IBM Plex Sans, and JetBrains Mono—including a `GlyphLottery` headline animation and a `DotGrid` backdrop on unauthenticated landing views.
 
 ## Screenshots
 
 > _Replace these placeholders with screenshots of your local run._
 
-- `docs/screenshots/workbench.png` — Empty workbench (GitHub PR URL, Raw Diff, optional `.pulllint.yml`, live SSE toggle)
+- `docs/screenshots/workbench.png` — Review workbench (GitHub PR URL, Raw Diff, optional `.pulllint.yml`, live SSE toggle)
 - `docs/screenshots/diff-split.png` — Split diff viewer with inline finding callouts & Mute/Restore controls
-- `docs/screenshots/findings-list.png` — Filterable findings list, fingerprint chips, jump-to-line, and Audit Log drawer
+- `docs/screenshots/sniper-queue.png` — IssueSniper queue with fit scores, workflow controls, and Gemini briefings
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI["React + Vite + Tailwind\n(Sidebar · DiffViewer · FindingsList · AuditDrawer)"]
-    API["FastAPI (/api/v1)\nAuth Guard · Jobs · SSE · Webhooks"]
+    UI["React + Vite + Tailwind\n(Review · IssueSniper · DiffViewer · BriefingDrawer)"]
+    API["FastAPI (/api/v1)\nOAuth / Auth Guard · Jobs · SSE · Webhooks"]
     GH["GitHub REST API\n(ETag Cache + Paginated Files + .pulllint.yml)"]
+    Gemini["Gemini API\n(gemini-3.5-flash-lite Briefings)"]
     Parser["diff_parser.py\n(files · hunks · exact line nums)"]
     Engine["rule_engine.py\n(SCR · SEC · HYG · CMP · AST · DEP + Policy)"]
     Export["exporters.py\n(SARIF 2.1.0 · Markdown · JSON)"]
-    DB[("SQLite (local)\nor PostgreSQL (Docker)\nReviews · Jobs · Cache · Deliveries · Audit")]
+    DB[("SQLite (local) or\nPostgreSQL / Neon\n(Reviews · Watchlists · Audit)")]
 
     UI -->|REST JSON + SSE| API
     API -->|httpx + If-None-Match| GH
+    API -->|Briefings| Gemini
     API --> Parser --> Engine --> DB
     DB --> Export --> UI
     GH -->|HMAC Webhook| API
@@ -38,9 +47,9 @@ pulllint/
 │   ├── app/
 │   │   ├── main.py               # FastAPI app, lifespan DB init/migrations, CORS, /health
 │   │   ├── config.py             # Pydantic BaseSettings (loads ../.env and .env)
-│   │   ├── auth.py               # Optional X-PullLint-Key guard (REQUIRE_AUTH)
+│   │   ├── auth.py               # GitHub OAuth / session & optional X-PullLint-Key guard
 │   │   ├── db.py                 # SQLAlchemy 2.x engine + idempotent additive migrations
-│   │   ├── models.py             # Review, ReviewFile, ReviewFinding, GitHubCacheEntry, ReviewJob, WebhookDelivery, AuditLog
+│   │   ├── models.py             # Review, ReviewFile, ReviewFinding, GitHubCacheEntry, ReviewJob, Watchlist, WebhookDelivery, AuditLog
 │   │   ├── schemas.py            # Pydantic v2 request/response schemas
 │   │   ├── routes/
 │   │   │   ├── reviews.py        # Sync reviews, jobs + SSE stream, suppress, export, audit
@@ -50,21 +59,25 @@ pulllint/
 │   │       ├── diff_parser.py    # Multi-file unified diff parser
 │   │       ├── policy.py         # .pulllint.yml loader & validator
 │   │       ├── jobs.py           # DB-backed async job pipeline & review persistence
+│   │       ├── sniper.py         # Issue discovery, noise filtering & fit scoring
 │   │       ├── audit.py          # Audit trail writer
 │   │       ├── exporters.py      # SARIF 2.1.0, Markdown PR comment, JSON exporters
 │   │       ├── rule_engine.py    # Runner, dedup, fingerprinting, deterministic risk score
 │   │       └── rules/            # secrets.py, security.py, hygiene.py, complexity.py, ast_checks.py, dependencies.py
-│   ├── tests/                    # 34 pytest + pytest-asyncio tests
+│   ├── tests/                    # pytest + pytest-asyncio suite
 │   ├── requirements.txt
 │   ├── .dockerignore
 │   └── Dockerfile
 ├── frontend/
+│   ├── public/
+│   │   └── favicon.png           # PullLint app icon
+│   ├── index.html                # Fonts, theme-color, title, favicon links
 │   ├── src/
-│   │   ├── api/client.ts         # Typed API client, X-PullLint-Key storage, fetch SSE reader, Blob exports
+│   │   ├── api/client.ts         # Typed API client, auth/session handling, SSE reader, Blob exports
 │   │   ├── types/review.ts       # Shared TypeScript interfaces
 │   │   ├── data/sampleDiff.ts    # Built-in multi-file sample diff
 │   │   ├── utils/format.ts       # Severity, category, risk & date helpers
-│   │   ├── components/           # Sidebar, InputPanel, SummaryHeader, DiffViewer, FindingsList, SuppressControl, AuditDrawer
+│   │   ├── components/           # Sidebar, InputPanel, PipelineStrip, SampleDiffPreview, SniperView, GlyphLottery, DotGrid, BriefingDrawer
 │   │   ├── App.tsx
 │   │   └── main.tsx
 │   ├── nginx.conf                # SPA + /api/ & /health proxy (client_max_body_size 6m)
@@ -112,11 +125,12 @@ Rules execute **only on added (`+`) lines** so developers are never penalized fo
 | `DEP003` | Hygiene | `info` | `package.json` modified without a corresponding lockfile update |
 
 **Risk Score Formula (0–100):**
-- Start at `0` (recalculated from **active, non-suppressed** findings)
-- `critical`: `+25` each · `warning`: `+8` each · `info`: `+2` each
-- Large diff bonus (non-cumulative): `+5` if additions `> 300`, `+10` if additions `> 800`
-- Cap at `100`
-- Rating: `0–24 Low` · `25–59 Medium` · `60–100 High`
+
+* Start at `0` (recalculated from **active, non-suppressed** findings)
+* `critical`: `+25` each · `warning`: `+8` each · `info`: `+2` each
+* Large diff bonus (non-cumulative): `+5` if additions `> 300`, `+10` if additions `> 800`
+* Cap at `100`
+* Rating: `0–24 Low` · `25–59 Medium` · `60–100 High`
 
 ## Repository Policy (`.pulllint.yml`)
 
@@ -198,9 +212,10 @@ Exports from `?format=sarif` conform to **SARIF 2.1.0** with `driver.rules`, `pa
 ### GitHub Webhooks
 
 Configure a repository webhook pointing to `POST /api/v1/webhooks/github` (`application/json`) with the same secret set in `GITHUB_WEBHOOK_SECRET`:
-- Verifies `X-Hub-Signature-256` using HMAC-SHA256 (`401` on invalid/missing signature, `503` if secret unconfigured).
-- Responds `200 pong` to `ping`, ignores unsupported events/actions (`202`), and enqueues a review job for `pull_request` actions `opened`, `synchronize`, and `reopened`.
-- Deduplicates replays via `X-GitHub-Delivery` (`webhook_deliveries` table), returning `200 duplicate` without creating extra jobs.
+
+* Verifies `X-Hub-Signature-256` using HMAC-SHA256 (`401` on invalid/missing signature, `503` if secret unconfigured).
+* Responds `200 pong` to `ping`, ignores unsupported events/actions (`202`), and enqueues a review job for `pull_request` actions `opened`, `synchronize`, and `reopened`.
+* Deduplicates replays via `X-GitHub-Delivery` (`webhook_deliveries` table), returning `200 duplicate` without creating extra jobs.
 
 ## Environment Variables
 
@@ -208,17 +223,18 @@ Copy `.env.example` to `.env` at the repo root (both Docker Compose and local `u
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | `sqlite:///./pulllint.db` | SQLite (zero-config local) or PostgreSQL (`postgresql+psycopg://...`) |
-| `GITHUB_TOKEN` | _(empty)_ | Optional PAT for private repos or higher GitHub API rate limits |
+| `DATABASE_URL` | `sqlite:///./pulllint.db` | SQLite (zero-config local) or PostgreSQL / Neon (`postgresql+psycopg://...`) |
+| `GITHUB_TOKEN` | *(empty)* | Optional PAT for private repos or higher GitHub API rate limits |
 | `GITHUB_API_BASE_URL` | `https://api.github.com` | Override for GitHub Enterprise Server |
 | `GITHUB_TIMEOUT_SECONDS` | `20.0` | Upstream GitHub API timeout |
 | `GITHUB_CACHE_TTL_SECONDS` | `300` | TTL before conditional `If-None-Match` (`ETag`) revalidation |
-| `GITHUB_WEBHOOK_SECRET` | _(empty)_ | HMAC-SHA256 secret for `POST /api/v1/webhooks/github` |
+| `GITHUB_WEBHOOK_SECRET` | *(empty)* | HMAC-SHA256 secret for `POST /api/v1/webhooks/github` |
+| `GEMINI_API_KEY` | *(empty)* | Enables `gemini-3.5-flash-lite` issue & PR briefings |
 | `REQUIRE_AUTH` | `false` | Enforce `X-PullLint-Key` on `/api/v1/*` routes |
-| `API_KEY` | _(empty)_ | Expected key value when `REQUIRE_AUTH=true` |
+| `API_KEY` | *(empty)* | Expected key value when `REQUIRE_AUTH=true` |
 | `MAX_DIFF_SIZE_BYTES` | `5242880` | Max diff payload size (5 MB; Nginx allows `6m` for JSON overhead) |
 | `CORS_ORIGINS` | `localhost:5173,3000` | Comma-separated or JSON array of allowed origins |
-| `VITE_API_BASE_URL` | _(empty)_ | Leave empty to use Vite/Nginx `/api` proxies |
+| `VITE_API_BASE_URL` | *(empty)* | Leave empty to use Vite/Nginx `/api` proxies |
 
 ## Quick Start (Local Development)
 
@@ -241,7 +257,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` (proxied seamlessly to `http://127.0.0.1:8000`). Click **Load Sample Diff** → **Analyze Diff** to watch the live SSE job pipeline and inspect inline findings.
+Open `http://localhost:5173` (proxied seamlessly to `http://127.0.0.1:8000`). Click **Try sample diff** (or **Load Sample Diff** in the review modal) to watch the live SSE job pipeline and inspect inline findings.
 
 ## Run with Docker Compose (PostgreSQL)
 
@@ -250,9 +266,9 @@ cp .env.example .env
 docker compose up --build
 ```
 
-- Dashboard: `http://localhost:3000` (Nginx proxies `/api/` and `/health` with `client_max_body_size 6m`)
-- Backend API: `http://localhost:8000` (`http://localhost:8000/docs`)
-- PostgreSQL 16: persisted in `postgres_data`
+* Dashboard: `http://localhost:3000` (Nginx proxies `/api/` and `/health` with `client_max_body_size 6m`)
+* Backend API: `http://localhost:8000` (`http://localhost:8000/docs`)
+* PostgreSQL 16: persisted in `postgres_data`
 
 ## Testing & Build Verification
 
