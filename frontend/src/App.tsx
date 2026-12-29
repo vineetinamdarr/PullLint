@@ -41,6 +41,7 @@ import { FindingsList } from "./components/FindingsList";
 import { GlitchText } from "./components/GlitchText";
 import { HeroDotGrid } from "./components/HeroDotGrid";
 import { InputPanel } from "./components/InputPanel";
+import { LegalPage } from "./components/LegalPage";
 import { PipelineStrip } from "./components/PipelineStrip";
 import { SampleDiffPreview } from "./components/SampleDiffPreview";
 import { Sidebar } from "./components/Sidebar";
@@ -100,7 +101,14 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
-const KNOWN_PATHS = new Set(["/", "/index.html", "/api/auth/github/callback"]);
+const KNOWN_PATHS = new Set([
+  "/",
+  "/index.html",
+  "/api/auth/github/callback",
+  "/privacy",
+  "/terms",
+]);
+const GITHUB_REPO_URL = "https://github.com/vineetinamdarr/PullLint";
 
 function normalizePathname(raw: string): string {
   const trimmed = raw.trim();
@@ -173,7 +181,18 @@ export default function App() {
 
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
   const [currentPath, setCurrentPath] = useState<string>(() => readCurrentPathname());
+  const isLegalPage = currentPath === "/privacy" || currentPath === "/terms";
   const isNotFound = !KNOWN_PATHS.has(currentPath);
+  const isReviewView = !isNotFound && !isLegalPage && workspaceMode === "review";
+  const isSniperView = !isNotFound && !isLegalPage && workspaceMode === "sniper";
+
+  const navigatePath = useCallback((path: "/privacy" | "/terms") => {
+    if (typeof window !== "undefined" && normalizePathname(window.location.pathname) !== path) {
+      window.history.pushState({}, "", path);
+    }
+    setCurrentPath(path);
+    window.scrollTo({ top: 0 });
+  }, []);
 
   const navigateHome = useCallback((mode: WorkspaceMode) => {
     if (typeof window !== "undefined" && normalizePathname(window.location.pathname) !== "/") {
@@ -241,14 +260,14 @@ export default function App() {
   const initialModeSetRef = useRef(false);
   const historyUserToggledRef = useRef(false);
 
-  // Default signed-in users into IssueSniper on initial auth resolution (unless on a 404 path)
+  // Default signed-in users into IssueSniper on initial auth resolution (unless on 404 or legal path)
   useEffect(() => {
     if (authLoading || initialModeSetRef.current) return;
     initialModeSetRef.current = true;
-    if (isAuthenticated && !isNotFound) {
+    if (isAuthenticated && !isNotFound && !isLegalPage) {
       setWorkspaceMode("sniper");
     }
-  }, [authLoading, isAuthenticated, isNotFound]);
+  }, [authLoading, isAuthenticated, isLegalPage, isNotFound]);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -415,10 +434,11 @@ export default function App() {
   }, [showToolsMenu]);
 
   useEffect(() => {
-    if (workspaceMode !== "review") {
+    if (!isReviewView) {
       setShowToolsMenu(false);
+      setMobileSidebarOpen(false);
     }
-  }, [workspaceMode]);
+  }, [isReviewView]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -436,7 +456,8 @@ export default function App() {
         !event.altKey &&
         !event.shiftKey &&
         event.key.toLowerCase() === "b" &&
-        !isEditableElement(event.target)
+        !isEditableElement(event.target) &&
+        isReviewView
       ) {
         event.preventDefault();
         toggleHistory();
@@ -444,7 +465,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleHistory]);
+  }, [isReviewView, toggleHistory]);
 
   const handleSelectHistoryItem = useCallback(
     async (item: HistoryItem) => {
@@ -809,18 +830,18 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigateHome("review")}
-                aria-current={!isNotFound && workspaceMode === "review" ? "page" : undefined}
+                aria-current={isReviewView ? "page" : undefined}
                 aria-label="Review"
                 title="Review"
                 className={`inline-flex h-10 w-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
-                  !isNotFound && workspaceMode === "review"
+                  isReviewView
                     ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
                 <Code2
                   className={`h-3.5 w-3.5 shrink-0 ${
-                    !isNotFound && workspaceMode === "review" ? "text-[#3DDC97]" : "text-ink-faint"
+                    isReviewView ? "text-[#3DDC97]" : "text-ink-faint"
                   }`}
                 />
                 <span className="hidden sm:inline">Review</span>
@@ -828,25 +849,25 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigateHome("sniper")}
-                aria-current={!isNotFound && workspaceMode === "sniper" ? "page" : undefined}
+                aria-current={isSniperView ? "page" : undefined}
                 aria-label="Sniper"
                 title="Sniper"
                 className={`inline-flex h-10 w-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
-                  !isNotFound && workspaceMode === "sniper"
+                  isSniperView
                     ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
                 <Crosshair
                   className={`h-3.5 w-3.5 shrink-0 ${
-                    !isNotFound && workspaceMode === "sniper" ? "text-[#3DDC97]" : "text-ink-faint"
+                    isSniperView ? "text-[#3DDC97]" : "text-ink-faint"
                   }`}
                 />
                 <span className="hidden sm:inline">Sniper</span>
               </button>
             </nav>
 
-            {workspaceMode === "review" && (
+            {isReviewView && (
               <button
                 type="button"
                 onClick={toggleHistory}
@@ -874,7 +895,7 @@ export default function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            {workspaceMode === "review" && (
+            {isReviewView && (
               <div ref={toolsMenuRef} className="relative">
                 <button
                   type="button"
@@ -1041,7 +1062,7 @@ export default function App() {
               </button>
             )}
 
-            {workspaceMode === "review" && activeReview && (
+            {isReviewView && activeReview && (
               <button
                 type="button"
                 onClick={openNewReview}
@@ -1058,7 +1079,7 @@ export default function App() {
 
         <div className="flex min-h-0 flex-1">
           {/* Desktop Full-Height Collapsible Sidebar (Review mode only) */}
-          {workspaceMode === "review" && (
+          {isReviewView && (
             <div
               id="pulllint-history-sidebar"
               aria-hidden={!historyOpen}
@@ -1092,7 +1113,7 @@ export default function App() {
           )}
 
           {/* Mobile Sidebar Drawer (Review mode only) */}
-          {workspaceMode === "review" && mobileSidebarOpen && (
+          {isReviewView && mobileSidebarOpen && (
             <div className="fixed inset-0 top-14 z-40 flex lg:hidden">
               <div
                 className="fixed inset-0 top-14 bg-black/70"
@@ -1149,7 +1170,13 @@ export default function App() {
               </div>
             )}
 
-            {isNotFound ? (
+            {isLegalPage ? (
+              <LegalPage
+                page={currentPath === "/privacy" ? "privacy" : "terms"}
+                onBack={() => navigateHome("review")}
+                onNavigate={navigatePath}
+              />
+            ) : isNotFound ? (
               <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center px-4 py-16">
                 <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#141921] p-6 text-center shadow-panel">
                   <span className="inline-flex items-center rounded-full border border-[#F2B84B]/35 bg-[#F2B84B]/10 px-2.5 py-0.5 font-mono text-xs font-semibold text-[#F2B84B]">
@@ -1375,6 +1402,47 @@ export default function App() {
             )}
           </main>
         </div>
+
+        {/* Quiet single-line footer */}
+        <footer className="border-t border-white/10 bg-[#0E1116] px-4 py-3 text-xs text-ink-faint sm:px-6">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
+            <span>PullLint · PR Risk &amp; IssueSniper</span>
+            <nav aria-label="Legal and repository links" className="flex items-center gap-4">
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigatePath("/privacy");
+                }}
+                className={`transition-colors hover:text-[#3DDC97] ${
+                  currentPath === "/privacy" ? "text-ink" : ""
+                }`}
+              >
+                Privacy
+              </a>
+              <a
+                href="/terms"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigatePath("/terms");
+                }}
+                className={`transition-colors hover:text-[#3DDC97] ${
+                  currentPath === "/terms" ? "text-ink" : ""
+                }`}
+              >
+                Terms
+              </a>
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="transition-colors hover:text-[#3DDC97]"
+              >
+                GitHub
+              </a>
+            </nav>
+          </div>
+        </footer>
 
         {/* New Review Modal */}
         {showNewModal && (
