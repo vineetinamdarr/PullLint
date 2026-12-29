@@ -100,6 +100,20 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
+const KNOWN_PATHS = new Set(["/", "/index.html", "/api/auth/github/callback"]);
+
+function normalizePathname(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "/") return "/";
+  const withoutTrailing = trimmed.replace(/\/+$/, "");
+  return withoutTrailing || "/";
+}
+
+function readCurrentPathname(): string {
+  if (typeof window === "undefined") return "/";
+  return normalizePathname(window.location.pathname);
+}
+
 function BrandMark() {
   return (
     <svg
@@ -158,6 +172,24 @@ export default function App() {
   const { user, isAuthenticated, loading: authLoading, loginWithGitHub, logout } = useAuth();
 
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("review");
+  const [currentPath, setCurrentPath] = useState<string>(() => readCurrentPathname());
+  const isNotFound = !KNOWN_PATHS.has(currentPath);
+
+  const navigateHome = useCallback((mode: WorkspaceMode) => {
+    if (typeof window !== "undefined" && normalizePathname(window.location.pathname) !== "/") {
+      window.history.pushState({}, "", "/");
+    }
+    setCurrentPath("/");
+    setWorkspaceMode(mode);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setCurrentPath(readCurrentPathname());
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   // Guest (localStorage) + Authenticated (DB /api/reviews) history state
   const [guestRecords, setGuestRecords] = useState<GuestReviewRecord[]>(() => readGuestReviews());
@@ -209,14 +241,14 @@ export default function App() {
   const initialModeSetRef = useRef(false);
   const historyUserToggledRef = useRef(false);
 
-  // Default signed-in users into IssueSniper on initial auth resolution
+  // Default signed-in users into IssueSniper on initial auth resolution (unless on a 404 path)
   useEffect(() => {
     if (authLoading || initialModeSetRef.current) return;
     initialModeSetRef.current = true;
-    if (isAuthenticated) {
+    if (isAuthenticated && !isNotFound) {
       setWorkspaceMode("sniper");
     }
-  }, [authLoading, isAuthenticated]);
+  }, [authLoading, isAuthenticated, isNotFound]);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -748,7 +780,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setWorkspaceMode("review");
+                navigateHome("review");
                 setActiveReview(null);
                 setActiveReviewKey(null);
                 setJumpTarget(null);
@@ -776,38 +808,38 @@ export default function App() {
             >
               <button
                 type="button"
-                onClick={() => setWorkspaceMode("review")}
-                aria-current={workspaceMode === "review" ? "page" : undefined}
+                onClick={() => navigateHome("review")}
+                aria-current={!isNotFound && workspaceMode === "review" ? "page" : undefined}
                 aria-label="Review"
                 title="Review"
                 className={`inline-flex h-10 w-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
-                  workspaceMode === "review"
+                  !isNotFound && workspaceMode === "review"
                     ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
                 <Code2
                   className={`h-3.5 w-3.5 shrink-0 ${
-                    workspaceMode === "review" ? "text-[#3DDC97]" : "text-ink-faint"
+                    !isNotFound && workspaceMode === "review" ? "text-[#3DDC97]" : "text-ink-faint"
                   }`}
                 />
                 <span className="hidden sm:inline">Review</span>
               </button>
               <button
                 type="button"
-                onClick={() => setWorkspaceMode("sniper")}
-                aria-current={workspaceMode === "sniper" ? "page" : undefined}
+                onClick={() => navigateHome("sniper")}
+                aria-current={!isNotFound && workspaceMode === "sniper" ? "page" : undefined}
                 aria-label="Sniper"
                 title="Sniper"
                 className={`inline-flex h-10 w-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors sm:h-auto sm:w-auto sm:px-2.5 sm:py-1 ${
-                  workspaceMode === "sniper"
+                  !isNotFound && workspaceMode === "sniper"
                     ? "bg-[#181E27] text-ink ring-1 ring-white/15"
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
                 <Crosshair
                   className={`h-3.5 w-3.5 shrink-0 ${
-                    workspaceMode === "sniper" ? "text-[#3DDC97]" : "text-ink-faint"
+                    !isNotFound && workspaceMode === "sniper" ? "text-[#3DDC97]" : "text-ink-faint"
                   }`}
                 />
                 <span className="hidden sm:inline">Sniper</span>
@@ -1117,7 +1149,46 @@ export default function App() {
               </div>
             )}
 
-            {workspaceMode === "sniper" ? (
+            {isNotFound ? (
+              <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center px-4 py-16">
+                <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#141921] p-6 text-center shadow-panel">
+                  <span className="inline-flex items-center rounded-full border border-[#F2B84B]/35 bg-[#F2B84B]/10 px-2.5 py-0.5 font-mono text-xs font-semibold text-[#F2B84B]">
+                    404
+                  </span>
+                  <h1 className="mt-3 font-display text-2xl font-bold tracking-tight text-ink">
+                    Page not found
+                  </h1>
+                  <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+                    No route matches{" "}
+                    <code className="rounded bg-[#0E1116] px-1.5 py-0.5 font-mono text-[11px] text-ink">
+                      {currentPath}
+                    </code>
+                    . Head back to the Review workbench
+                    {isAuthenticated ? " or IssueSniper." : "."}
+                  </p>
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => navigateHome("review")}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#3DDC97] px-4 py-2 text-xs font-semibold text-[#0A1410] transition-colors hover:bg-[#52E3A4]"
+                    >
+                      <Code2 className="h-3.5 w-3.5" />
+                      <span>Back to Review</span>
+                    </button>
+                    {isAuthenticated && (
+                      <button
+                        type="button"
+                        onClick={() => navigateHome("sniper")}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E27] px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-[#3DDC97]/45"
+                      >
+                        <Crosshair className="h-3.5 w-3.5 text-[#3DDC97]" />
+                        <span>Open Sniper</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : workspaceMode === "sniper" ? (
               <SniperView
                 isAuthenticated={isAuthenticated}
                 authLoading={authLoading}
