@@ -420,43 +420,50 @@ async def test_sniper_public_cache_shared_private_repo_never_cached(sniper_env) 
                         }
                     ],
                 )
-            if request.url.path == f"/repos/{repo_name}/issues":
+            if request.url.path == f"/search/issues":
+                assert request.url.params.get("q") == f"repo:{repo_name} is:issue is:open"
+                assert request.url.params.get("sort") == "updated"
+                assert request.url.params.get("order") == "desc"
+                assert request.url.params.get("per_page") == "30"
                 return httpx.Response(
                     200,
-                    json=[
-                        {"number": 1, "title": "PR disguised as issue", "pull_request": {}},
-                        {
-                            "number": 2,
-                            "title": "Assigned issue",
-                            "html_url": f"https://github.com/{repo_name}/issues/2",
-                            "assignee": {"login": "taken"},
-                            "labels": [{"name": "bug"}],
-                            "comments": 0,
-                        },
-                        {
-                            "number": 3,
-                            "title": "Claimed issue",
-                            "html_url": f"https://github.com/{repo_name}/issues/3",
-                            "labels": [{"name": "bug"}],
-                            "comments": 1,
-                        },
-                        {
-                            "number": 4,
-                            "title": "Linked PR issue",
-                            "html_url": f"https://github.com/{repo_name}/issues/4",
-                            "labels": [{"name": "bug"}],
-                            "comments": 0,
-                        },
-                        {
-                            "number": 5,
-                            "title": "Clean actionable bug",
-                            "body": "Steps to reproduce:\n```\nValueError: oops\n```\n" + ("x" * 160),
-                            "html_url": f"https://github.com/{repo_name}/issues/5",
-                            "labels": [{"name": "good first issue"}],
-                            "comments": 0,
-                            "updated_at": now.isoformat(),
-                        },
-                    ],
+                    json={
+                        "total_count": 5,
+                        "items": [
+                            {"number": 1, "title": "PR disguised as issue", "pull_request": {}},
+                            {
+                                "number": 2,
+                                "title": "Assigned issue",
+                                "html_url": f"https://github.com/{repo_name}/issues/2",
+                                "assignee": {"login": "taken"},
+                                "labels": [{"name": "bug"}],
+                                "comments": 0,
+                            },
+                            {
+                                "number": 3,
+                                "title": "Claimed issue",
+                                "html_url": f"https://github.com/{repo_name}/issues/3",
+                                "labels": [{"name": "bug"}],
+                                "comments": 1,
+                            },
+                            {
+                                "number": 4,
+                                "title": "Linked PR issue",
+                                "html_url": f"https://github.com/{repo_name}/issues/4",
+                                "labels": [{"name": "bug"}],
+                                "comments": 0,
+                            },
+                            {
+                                "number": 5,
+                                "title": "Clean actionable bug",
+                                "body": "Steps to reproduce:\n```\nValueError: oops\n```\n" + ("x" * 160),
+                                "html_url": f"https://github.com/{repo_name}/issues/5",
+                                "labels": [{"name": "good first issue"}],
+                                "comments": 0,
+                                "updated_at": now.isoformat(),
+                            },
+                        ],
+                    },
                 )
             if request.url.path == f"/repos/{repo_name}/issues/3/comments":
                 return httpx.Response(
@@ -750,4 +757,129 @@ async def test_gemini_url_normalization_and_error_logging(monkeypatch, sniper_en
     assert expected_url in caplog.text
     assert "models/gemini-2.5-flash is not found" in caplog.text
     assert "super-secret-gemini-key-999" not in caplog.text
+
+
+def test_sniper_search_api_counts_only_real_noise_issues(client, db_session, sniper_env, monkeypatch) -> None:
+    now = datetime.now(timezone.utc)
+    repo_name = "public-apis/public-apis"
+    _alice, alice_hdrs = _make_user_headers(db_session, github_id=80, username="alice", gh_token="gho_tok")
+    client.post("/api/watchlists", headers=alice_hdrs, json={"repo_full_name": repo_name})
+
+    requested_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_paths.append(request.url.path)
+        if request.url.path == f"/repos/{repo_name}":
+            return httpx.Response(200, json={"private": False, "default_branch": "master"})
+        if request.url.path == f"/repos/{repo_name}/pulls":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "number": 9001,
+                        "user": {"login": "contrib"},
+                        "created_at": (now - timedelta(days=3)).isoformat(),
+                        "merged_at": (now - timedelta(days=2)).isoformat(),
+                    }
+                ],
+            )
+        if request.url.path == f"/repos/{repo_name}/pulls/9001/reviews":
+            return httpx.Response(200, json=[])
+        if request.url.path == "/search/issues":
+            assert request.url.params.get("q") == f"repo:{repo_name} is:issue is:open"
+            assert request.url.params.get("sort") == "updated"
+            assert request.url.params.get("order") == "desc"
+            assert request.url.params.get("per_page") == "30"
+            return httpx.Response(
+                200,
+                json={
+                    "total_count": 106,
+                    "items": [
+                        # Defensive: even if a PR ever slipped in, it must NOT count as Skipped.
+                        {"number": 99999, "title": "Stray PR", "pull_request": {}},
+                        {
+                            "number": 11305,
+                            "title": "Add docs link",
+                            "body": "Simple link fix with `README.md` reference and extra context for contributors.",
+                            "html_url": f"https://github.com/{repo_name}/issues/11305",
+                            "labels": [{"name": "documentation"}],
+                            "comments": 0,
+                            "updated_at": now.isoformat(),
+                        },
+                        {
+                            "number": 11306,
+                            "title": "Clean issue 2",
+                            "body": "Broken entry in README.",
+                            "html_url": f"https://github.com/{repo_name}/issues/11306",
+                            "labels": [{"name": "bug"}],
+                            "comments": 0,
+                            "updated_at": (now - timedelta(hours=1)).isoformat(),
+                        },
+                        {
+                            "number": 11307,
+                            "title": "Assigned issue",
+                            "html_url": f"https://github.com/{repo_name}/issues/11307",
+                            "assignee": {"login": "dev"},
+                            "labels": [{"name": "bug"}],
+                            "comments": 0,
+                        },
+                        {
+                            "number": 11308,
+                            "title": "Linked PR issue",
+                            "html_url": f"https://github.com/{repo_name}/issues/11308",
+                            "labels": [{"name": "bug"}],
+                            "comments": 0,
+                        },
+                        {
+                            "number": 11309,
+                            "title": "Claimed issue",
+                            "html_url": f"https://github.com/{repo_name}/issues/11309",
+                            "labels": [{"name": "bug"}],
+                            "comments": 1,
+                        },
+                    ],
+                },
+            )
+        if request.url.path == f"/repos/{repo_name}/issues/11308/timeline":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "event": "cross-referenced",
+                        "source": {"issue": {"state": "open", "pull_request": {"merged_at": None}}},
+                    }
+                ],
+            )
+        if request.url.path == f"/repos/{repo_name}/issues/11309/comments":
+            return httpx.Response(
+                200,
+                json=[{"user": {"login": "newbie"}, "body": "Can I take this?"}],
+            )
+        return httpx.Response(200, json=[])
+
+    orig_fetch = sniper_route.fetch_repo_sniper_bundle
+
+    async def fetch_with_mock(repo_full_name: str, token: str, **_kwargs):
+        return await orig_fetch(repo_full_name, token, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(sniper_route, "fetch_repo_sniper_bundle", fetch_with_mock)
+
+    resp = client.get("/api/sniper/issues", headers=alice_hdrs)
+    assert resp.status_code == 200
+    assert f"/repos/{repo_name}/issues" not in requested_paths
+
+    data = resp.json()
+    assert set(data.keys()) == {"issues", "filtered_noise_count", "repo_metrics", "errors"}
+    # 3 real noisy issues skipped (assigned #11307, linked PR #11308, claim comment #11309); stray PR excluded.
+    assert data["filtered_noise_count"] == 3
+    assert [item["number"] for item in data["issues"]] == [11305, 11306]
+    for item in data["issues"]:
+        bd = item["gsoc_breakdown"]
+        assert item["gsoc_score"] == bd["total_score"]
+        assert bd["total_score"] == (
+            bd["active_repo_score"]
+            + bd["responsiveness_score"]
+            + bd["unclaimed_score"]
+            + bd["scope_score"]
+        )
 

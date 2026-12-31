@@ -629,17 +629,29 @@ async def fetch_repo_sniper_bundle(
 
         metrics = compute_maintainer_responsiveness(merged_prs, reviews_by_pr)
 
-        # 2. Fetch open issues (exclude PRs returned by GitHub's /issues endpoint)
-        issues_raw = await _github_get_json(
+        # 2. Fetch open issues via Search API so open PRs never crowd out real issues
+        #    (GitHub's /repos/{owner}/{repo}/issues mixes PRs and issues together).
+        search_payload = await _github_get_json(
             client,
-            f"{api_base}/repos/{repo_key}/issues",
+            f"{api_base}/search/issues",
             token,
             context=f"issues for '{repo_key}'",
-            params={"state": "open", "sort": "updated", "direction": "desc", "per_page": 30},
+            params={
+                "q": f"repo:{repo_key} is:issue is:open",
+                "sort": "updated",
+                "order": "desc",
+                "per_page": 30,
+            },
         )
+        if not isinstance(search_payload, dict) or not isinstance(search_payload.get("items"), list):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Unexpected issue search payload for '{repo_key}'.",
+            )
+        issues_raw = search_payload["items"]
         open_issues: list[dict[str, Any]] = []
         inspected_count = 0
-        for item in issues_raw if isinstance(issues_raw, list) else []:
+        for item in issues_raw:
             if not isinstance(item, dict) or "pull_request" in item:
                 continue
             number = item.get("number")
